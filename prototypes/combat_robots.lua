@@ -578,8 +578,8 @@ local function balance_hostile_bots()
 		
 		follows_player = true, -- was false, make them move too
 		speed = 0.01, -- was 0
-		max_speed = 0.12, -- was nil
-		friction = 0.2, -- was 0.01
+		max_speed = 0.10, -- was nil
+		friction = 0.12, -- was 0.01
 		
 		separation_range = 1,
 		range_from_player = 1, -- was 0

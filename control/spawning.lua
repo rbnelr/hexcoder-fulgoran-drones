@@ -217,11 +217,11 @@ end
 
 --#region bot spawn implementation (ascend projectile trick)
 
+-- queued and emerging bots only, active bots: movement.kill_all_bots
 ---@param vault Vault
----@param drop_loot boolean?
-function spawning.kill_all_bots(vault, drop_loot)
+function spawning.kill_emerging_bots(vault)
 	vault.emerging_queued = {}
-	
+
 	for idx,e in pairs(vault.emerging_projectiles) do
 		if e.valid then
 			-- don't drop loot?
@@ -229,18 +229,6 @@ function spawning.kill_all_bots(vault, drop_loot)
 		end
 	end
 	vault.emerging_projectiles = {}
-	
-	for idx,e in pairs(vault.active_bots) do
-		if e.valid then
-			if drop_loot then
-				-- should drop loot
-				e.die() -- force=neutral, cause=nothing
-			else
-				e.destroy()
-			end
-		end
-	end
-	vault.active_bots = {}
 end
 
 -- project x onto bottom of ellipse, where bot (projectile) can spawn hidden behind the vault's front wall (drawn by the vault itself, prototypes/vault_ruin.lua)
@@ -362,8 +350,9 @@ end
 -- and to set force and time to live
 -- quality projectiles automatically spawn bots at correct quality
 -- registered in control/events.lua
+---@param register_new_bot fun(vault:Vault, bot:LuaEntity)
 ---@param event EventData.on_trigger_created_entity
-function spawning.on_trigger_created_entity(event)
+function spawning.on_trigger_created_entity(event, register_new_bot)
 	local bot = event.entity
 	local source = event.source
 	-- we are not actually being told the projectile, which makes things harder as I can't associate an id with the spawned bot
@@ -400,9 +389,11 @@ function spawning.on_trigger_created_entity(event)
 		bot.time_to_live = bot.time_to_live * variation
 		
 		if vault then
-			table.insert(vault.active_bots, bot)
 			--emerging projectile cleared in update_emerging
+			
+			register_new_bot(vault, bot)
 		end
+		
 	end
 end
 

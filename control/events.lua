@@ -192,7 +192,8 @@ local function on_tick(event)
 	
 	dmg.on_tick(event)
 	
-	local update_alerts = event.tick % 30 == 0
+	local cur_tick = event.tick
+	local update_alerts = cur_tick % 30 == 0
 	
 	for id,vault in pairs(storage.active_vaults) do
 		if vault:bots_active() then
@@ -201,7 +202,7 @@ local function on_tick(event)
 			end
 			spawning.update_emerging(vault)
 			
-			movement.update(vault)
+			movement.update(vault, cur_tick)
 		else
 			vault:end_wave(true) -- true: actually make wave inactive
 			
@@ -256,7 +257,7 @@ local function register_all()
 	script.on_event(defines.events.on_entity_died, on_entity_died, died_filter)
 	script.on_event(defines.events.on_entity_damaged, dmg.on_entity_damaged, dmg.filter_targets_on_dmg)
 	script.on_event(defines.events.on_chunk_generated, on_chunk_generated)
-	script.on_event(defines.events.on_trigger_created_entity, spawning.on_trigger_created_entity)
+	script.on_event(defines.events.on_trigger_created_entity, function(event) spawning.on_trigger_created_entity(event, movement.register_new_bot) end)
 	script.on_event(defines.events.on_resource_depleted, ore.on_resource_depleted) -- inf or finite version, by the inf scrap setting
 
 	script.on_event(defines.events.on_research_finished, dead_bots.update_unlocked_qualities)

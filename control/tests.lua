@@ -295,6 +295,7 @@ end
 local common = require("control.common")
 local ore = require("control.ore_tracking")
 local spawning = require("control.spawning")
+local movement = require("control.bot_movement")
 local depth_scaling = require("control.depth_scaling")
 local myutil = require("lib.myutil")
 
@@ -1054,12 +1055,12 @@ local function wave_test(player, entities, cmd)
 	local function poll_wave(site)
 		local r = site.r ---@cast r -nil
 		local alive = 0
-		for _,bot in pairs(site.vault.active_bots) do
+		movement.for_each_bot(site.vault, function(bot)
 			if bot.valid then
 				stat(bot)
 				alive = alive + 1
 			end
-		end
+		end)
 		r.peak_alive = math.max(r.peak_alive, alive)
 		local disabled = 0
 		for _,st in pairs(r.stats) do

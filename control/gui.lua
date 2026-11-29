@@ -4,6 +4,7 @@ local common = require("control.common")
 local Vault = require("control.vault")
 local depth_scaling = require("control.depth_scaling")
 local spawning = require("control.spawning")
+local movement = require("control.bot_movement")
 local gui_util = require("lib.gui_util")
 local GUI = gui_util.GUI
 
@@ -334,9 +335,9 @@ end
 ---@return integer
 local function count_alive(vault)
 	local count = 0
-	for _,bot in pairs(vault.active_bots) do
+	movement.for_each_bot(vault, function(bot)
 		if bot.valid then count = count + 1 end
-	end
+	end)
 	for _,proj in pairs(vault.emerging_projectiles) do
 		if proj.valid then count = count + 1 end
 	end

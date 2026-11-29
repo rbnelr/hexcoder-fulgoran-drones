@@ -46,8 +46,8 @@ function dmg.building_fully_damaged(id, e, force)
 	
 	-- workaround to stop drones getting stuck attacking this target
 	-- make drone force non-hostile
-	--force.set_friend("player", true) -- set_cease_fire instead?
-	--storage.friend_end_tick = game.tick + 2 -- 1 tick not enough
+	force.set_friend("player", true) -- set_cease_fire instead?
+	storage.friend_end_tick = game.tick + 2 -- 1 tick not enough
 	
 	-- start polling disabled building for repairs due to lack of on_entity_repaired API
 	local poll = storage.poll_repaired
@@ -185,26 +185,31 @@ end
 ---@param event EventData.on_tick
 function dmg.on_tick(event)
 	-- reset drone hostility (workaround)
-	--if storage.friend_end_tick ~= nil and event.tick >= storage.friend_end_tick then
-	--	game.forces[const.DRONE_FORCE].set_friend("player", false)
-	--	storage.friend_end_tick = nil
-	--end
+	if storage.friend_end_tick ~= nil and event.tick >= storage.friend_end_tick then
+		game.forces[const.DRONE_FORCE].set_friend("player", false)
+		storage.friend_end_tick = nil
+	end
 	
 	local id = storage.poll_prev
 	for i = 1,const.REPAIR_POLL_LIMIT do
 		local data
 		id, data = next(storage.poll_repaired or {}, id)
 		if id == nil then break end
+		
 		---@cast data -nil
 		local e = data.entity
-		if not e.valid then
+		
+		if e.valid then
+			--if e.health >= e.max_health*RESTORED_HP then
+			if e.get_health_ratio() >= RESTORED_HP then
+				-- apparently deleting is safe with next() iteration, not sure if also if inserting inbetween
+				-- but worst case next returns nil, which restarts iteration(?)
+				dmg.restore_building(id, e, data, true) -- this has to be the actual LuaEntity, not a new one!
+			elseif e.health > 1 then -- TODO: could use 1% or 5% HP instead of 1, would remove an API call (use get_health_ratio)
+				dmg.building_partially_repaired(id, e)
+			end
+		else
 			storage.poll_repaired[id] = nil -- apparently safe to do (?)
-		elseif e.health >= e.max_health*RESTORED_HP then
-			-- apparently deleting is safe with next() iteration, not sure if also if inserting inbetween
-			-- but worst case next returns nil, which restarts iteration(?)
-			dmg.restore_building(id, e, data, true) -- this has to be the actual LuaEntity, not a new one!
-		elseif e.health > 1 then
-			dmg.building_partially_repaired(id, e)
 		end
 	end
 	storage.poll_prev = id

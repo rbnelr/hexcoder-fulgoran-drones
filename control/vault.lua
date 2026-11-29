@@ -10,8 +10,6 @@ local movement = require("control.bot_movement")
 ---@class Vault
 ---@field id obj_id
 ---@field entity LuaEntity
----@field waypoints LuaEntity[]
----@field inner_waypoints LuaEntity[]
 ---
 ---@field scrap_tracker OreTracker
 -- target lists are rebuilt by update_targets (every poll and targets add themselves on build), entries can turn invalid before next rebuild, entities can be in two vaults' lists
@@ -31,8 +29,12 @@ local movement = require("control.bot_movement")
 -- Bots that are spawning or already active (wave may overlap, mixed from all waves)
 ---@field emerging_queued Emerging[] -- queued spawns (sorted in reverse order)
 ---@field emerging_projectiles table<integer, LuaEntity> -- emerging bots (projectiles that appear like bots that rise out of the vault)
----@field active_bots table<integer, LuaEntity> -- active bots
+--- active bots are in bot_movement's groups (movement.for_each_bot)
 --- descending bots (projectiles) are currently not tracked and wave counts as inactive if only descending bots remain
+---
+---@field waypoints LuaEntity[]
+---@field inner_waypoints LuaEntity[]
+---@field bot_movement BotMovementData
 
 ---@class (exact) WaveInfo
 ---@field start_tick MapTick
@@ -80,8 +82,6 @@ function get_or_init_vault(entity, source_event)
 	local vault = setmetatable({
 		id = id,
 		entity = entity,
-		waypoints={},
-		inner_waypoints={},
 		
 		--scrap_tracker, after update_targets() (needs has_drills)
 		
@@ -91,7 +91,10 @@ function get_or_init_vault(entity, source_event)
 		
 		emerging_queued={},
 		emerging_projectiles={},
-		active_bots={},
+
+		waypoints={},
+		inner_waypoints={},
+		bot_movement={},
 	}, Vault)
 	storage.vaults[id] = vault
 	
@@ -154,7 +157,8 @@ end
 ---@return boolean
 function Vault:bots_active()
 	-- ignoring decending projectiles for now
-	return self.entity.valid and (next(self.active_bots) or next(self.emerging_queued) or next(self.emerging_projectiles)) and true or false
+	-- groups whose bots all died stay until their next update (pruned, then removed), so this turns false up to one group period late
+	return self.entity.valid and (next(self.bot_movement) or next(self.emerging_queued) or next(self.emerging_projectiles)) and true or false
 end
 -- offially start wave and spawn it with given parameters
 -- either called automatically by update_waves or forced by console command
@@ -254,7 +258,8 @@ function Vault:end_wave(kill_bots, repair_buildings)
 	end
 	
 	if kill_bots then
-		spawning.kill_all_bots(self, false)
+		spawning.kill_emerging_bots(self)
+		movement.kill_all_bots(self, false)
 		assert(not self:bots_active())
 	end
 	
