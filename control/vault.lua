@@ -35,6 +35,7 @@ local movement = require("control.bot_movement")
 ---@field waypoints LuaEntity[]
 ---@field inner_waypoints LuaEntity[]
 ---@field bot_movement BotMovementData
+---@field claims table<integer, integer> -- target unit_number -> groups targeting it (bot_movement set_target)
 
 ---@class (exact) WaveInfo
 ---@field start_tick MapTick
@@ -95,6 +96,7 @@ function get_or_init_vault(entity, source_event)
 		waypoints={},
 		inner_waypoints={},
 		bot_movement={},
+		claims={},
 	}, Vault)
 	storage.vaults[id] = vault
 	
@@ -275,7 +277,10 @@ function Vault:end_wave(kill_bots, repair_buildings)
 	if not self:bots_active() then
 		-- reduce entity count, waypoints only while wave active
 		movement.delete_waypoints(self)
-		
+
+		-- no groups left, so no claims either (safety reset in case a count drifted)
+		self.claims = {}
+
 		-- stop updating bots
 		storage.active_vaults[self.id] = nil
 	end

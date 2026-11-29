@@ -3,7 +3,6 @@ local myutil = require("lib.myutil")
 local spawning = require("control.spawning") -- spawning must not require this file (it hands new bots over via the register_new_bot callback)
 local movement = {}
 
-local MAX_UPDATE_PERIOD = 60
 local MAX_GROUPS_PER_TICK = 3
 
 local DRAW_TARGET_LINES = false
@@ -18,6 +17,7 @@ local DRAW_WAYPOINTS = false
 ---@field next_tick MapTick -- tick the group is updated next
 ---@field config integer -- RETURNING_CONFIG for returning groups (bots fly to the vault and descend, never joined by others)
 ---@field target LuaEntity? -- target the group is moving to
+---@field target_un integer? -- target's unit_number while it counts in vault.claims (nil for waypoints), only set_target changes it
 
 -- config codes:
 -- #destroyer, #distractor, #defenders
@@ -142,11 +142,55 @@ local function form_new_group(groups, bot, code)
 	return group
 end
 
--- dead groups sort to the end (next_tick = huge) and are popped there in movement.update
+--#region claims
+
+-- vault.claims[unit_number] = number of groups targeting it, so groups spread over the targets
+-- set_target is the only place that changes it (plus movement.kill_all_bots resetting it), waypoints and the vault have no unit_number and aren't counted
+
+local CLAIM_ACCEPT = 0.5 -- chance to take a target per group already on it (0.5^n), ~2 groups per target
+
+---@param vault Vault
 ---@param group BotGroup
-local function kill_group(group)
+---@param target LuaEntity? -- valid or nil
+local function set_target(vault, group, target)
+	local claims = vault.claims
+	if not claims then -- vaults from saves before claims existed
+		claims = {}
+		vault.claims = claims
+	end
+
+	local old = group.target_un
+	if old then
+		local n = (claims[old] or 1) - 1
+		claims[old] = n > 0 and n or nil
+	end
+
+	local un = target and target.unit_number
+	if un then
+		claims[un] = (claims[un] or 0) + 1
+	end
+	group.target = target
+	group.target_un = un
+end
+
+-- release the group's own claim (set_target(nil)) before choosing, or it counts itself
+---@param vault Vault
+---@param target LuaEntity
+---@return boolean
+local function claim_accepted(vault, target)
+	local claims = vault.claims
+	local n = claims and claims[target.unit_number]
+	return n == nil or math.random() < CLAIM_ACCEPT ^ n
+end
+
+--#endregion
+
+-- dead groups sort to the end (next_tick = huge) and are popped there in movement.update
+---@param vault Vault
+---@param group BotGroup
+local function kill_group(vault, group)
 	group.next_tick = math.huge
-	group.target = nil
+	set_target(vault, group, nil)
 end
 
 ---@param group BotGroup
@@ -226,9 +270,13 @@ local function choose_next_target(strategy, bot, vault)
 		-- check for close targets (TODO: may be the main cost of this code?)
 		local close = vault.entity.surface.find_entities_filtered{position=bot.position, radius=const.RETARGET_DIST,
 			type = const.TARGETS, is_military_target=true}
-		if next(close) then
-			local idx = math.floor(rnd * (#close-0.001))+1
-			return close[idx]
+		-- up to 3 random picks, targets other groups already have are skipped by chance (claim_accepted)
+		local close_count = #close
+		if close_count > 0 then
+			for try=1,3 do
+				local targ = close[math.random(close_count)]
+				if claim_accepted(vault, targ) then return targ end
+			end
 		end
 		--local count = #close
 		--if count > 0 then
@@ -259,9 +307,13 @@ local function choose_next_target(strategy, bot, vault)
 			end
 		end
 		local count = #list
-		local idx = math.floor(rnd * (count-0.001))+1
-		local targ = list[idx]
-		if targ then return targ end
+		if count > 0 then
+			for try=1,3 do
+				local targ = list[math.random(count)]
+				if claim_accepted(vault, targ) then return targ end
+			end
+		end
+		-- all rejected: waypoint instead of swarming the remaining targets
 	end
 	-- reuse rnd
 	
@@ -321,7 +373,7 @@ local function update_returning_group(vault, group, cur_tick)
 	end
 
 	if group[1] == nil then
-		kill_group(group)
+		kill_group(vault, group)
 		return
 	end
 	group.next_tick = cur_tick + RETURN_PERIOD + math.random(RETURN_VAR)
@@ -451,7 +503,7 @@ local function update_group(vault, group, cur_tick)
 
 	local leader_changed = prune_members(vault, group, cur_tick)
 	if group.config == 0 then
-		kill_group(group)
+		kill_group(vault, group)
 		return
 	end
 
@@ -462,7 +514,7 @@ local function update_group(vault, group, cur_tick)
 		leader_changed = true
 	end
 	if group.config == 0 then
-		kill_group(group)
+		kill_group(vault, group)
 		return
 	end
 
@@ -472,9 +524,10 @@ local function update_group(vault, group, cur_tick)
 		target = nil
 	end
 	if target == nil then
+		set_target(vault, group, nil) -- release the own claim first, see claim_accepted
 		target = choose_next_target(b.strategy, center_bot, vault)
 		apply_owners(group, target)
-		group.target = target
+		set_target(vault, group, target)
 	elseif leader_changed then
 		-- the leader left (died, returning, joined another group), followers would still follow it
 		apply_owners(group, target)
@@ -524,6 +577,7 @@ function movement.kill_all_bots(vault, drop_loot)
 		end
 	end)
 	vault.bot_movement = {}
+	vault.claims = {}
 end
 
 ---@param vault Vault

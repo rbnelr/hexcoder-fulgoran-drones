@@ -67,7 +67,8 @@ common.BASE_FREQUENCY = 1 / 10 -- 1 wave every 10 min at BASE_MINING_RATE, more 
 -- bot spawn rate determines bot HP / sec, so how much turret DPS is needed
 -- if turret DPS < bot spawn rate * bot HP, you will likely lose
 -- 0=>duration fixed, so 2x size == 2x bot spawn rate, 1=>duration prop. to size, so DPS need only increases with depth bot scaling
-common.SPAWN_DURATION_EXP = 0.3 -- 2x size => 1.23x longer => 2/1.23=1.62x rate, 10x size => 5x rate for 2x longer
+--common.SPAWN_DURATION_EXP = 0.3 -- 2x size => 1.23x longer => 2/1.23=1.62x rate, 10x size => 5x rate for 2x longer
+common.SPAWN_DURATION_EXP = 0.2
 
 -- wave frequency additionally scales with depth
 ---@type AnimCurve
