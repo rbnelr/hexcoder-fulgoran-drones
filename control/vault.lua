@@ -34,6 +34,8 @@ local movement = require("control.bot_movement")
 ---
 ---@field waypoints LuaEntity[]
 ---@field inner_waypoints LuaEntity[]
+---@field waypoints_pos MapPosition[]
+---@field inner_waypoints_pos MapPosition[]
 ---@field bot_movement BotMovementData
 ---@field claims table<integer, integer> -- target unit_number -> groups targeting it (bot_movement set_target)
 
@@ -99,6 +101,9 @@ function get_or_init_vault(entity, source_event)
 
 		waypoints={},
 		inner_waypoints={},
+		waypoints_pos={},
+		inner_waypoints_pos={},
+		
 		bot_movement={},
 		claims={},
 	}, Vault)

@@ -332,14 +332,15 @@ local function pick_target(vault, surface, pos)
 	return best, best_key
 end
 
--- closest of 3 random waypoints, subject to claims, if all are claimed the closest valid one anyway
+-- closest of 3 random waypoints, subject to claims, if all are claimed the closest one anyway
 ---@param vault Vault
 ---@param pos MapPosition
 ---@param waypoints LuaEntity[]
+---@param waypoints_pos MapPosition[]
 ---@param key_base integer
 ---@return LuaEntity? waypoint
 ---@return integer? key
-local function pick_waypoint(vault, pos, waypoints, key_base)
+local function pick_waypoint(vault, pos, waypoints, waypoints_pos, key_base)
 	local n = #waypoints
 	if n == 0 then return nil end
 
@@ -348,9 +349,10 @@ local function pick_waypoint(vault, pos, waypoints, key_base)
 	for try=1,3 do
 		local i = math.random(n)
 		local w = waypoints[i]
-		if w.valid then
+		local p = waypoints_pos[i]
+		--if w.valid then -- This should never happen unless other mods mess around
 			local key = key_base - i
-			local p = w.position
+			--local p = w.position
 			local dx, dy = p.x - pos.x, p.y - pos.y
 			local d2 = dx*dx + dy*dy
 			if not any_d2 or d2 < any_d2 then
@@ -359,7 +361,7 @@ local function pick_waypoint(vault, pos, waypoints, key_base)
 			if claim_accepted(vault, key) and (not best_d2 or d2 < best_d2) then
 				best, best_key, best_d2 = w, key, d2
 			end
-		end
+		--end
 	end
 	if best then return best, best_key end
 	return any, any_key
@@ -377,12 +379,12 @@ local function choose_next_target(strategy, bot, vault)
 	-- break off = got to waypoint
 	local break_off = math.random() < 0.08
 
-	local waypoints, key_base
+	local waypoints, waypoints_pos, key_base
 	if strategy == "distract" then
-		waypoints, key_base = vault.inner_waypoints, INNER_WAYPOINT_KEY
+		waypoints, waypoints_pos, key_base = vault.inner_waypoints, vault.inner_waypoints_pos, INNER_WAYPOINT_KEY
 		break_off = true
 	else
-		waypoints, key_base = vault.waypoints, WAYPOINT_KEY
+		waypoints, waypoints_pos, key_base = vault.waypoints, vault.waypoints_pos, WAYPOINT_KEY
 	end
 
 	if not break_off then
@@ -395,7 +397,7 @@ local function choose_next_target(strategy, bot, vault)
 	end
 
 	-- go to waypoint acts like a random patrol
-	local waypoint, key = pick_waypoint(vault, pos, waypoints, key_base)
+	local waypoint, key = pick_waypoint(vault, pos, waypoints, waypoints_pos, key_base)
 	if waypoint then return waypoint, key end
 
 	-- no waypoint found?
@@ -785,10 +787,11 @@ function movement.create_waypoints(vault)
 			name=const.WAYPOINT,
 			position = myutil.coords_to_circle(vault.entity.position, centerR, 0, a, r),
 			preserve_ghosts_and_corpses = true, -- ??
-		}
+		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
 		table.insert(vault.inner_waypoints, waypoint)
+		table.insert(vault.inner_waypoints_pos, waypoint.position)
 	end
 	-- waypoints just outside vault (shared for all drones)
 	for i=1,inner_count do
@@ -799,11 +802,14 @@ function movement.create_waypoints(vault)
 			--position = myutil.random_in_circle_center_bias(vault.entity.position, innerR, minR),
 			position = myutil.coords_to_circle(vault.entity.position, innerR, minR, a, r),
 			preserve_ghosts_and_corpses = true, -- ??
-		}
+		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
 		table.insert(vault.inner_waypoints, waypoint)
 		table.insert(vault.waypoints, waypoint)
+		
+		table.insert(vault.inner_waypoints_pos, waypoint.position)
+		table.insert(vault.waypoints_pos, waypoint.position)
 	end
 	-- waypoints over defense area and not over vault
 	for i=1,count do
@@ -812,10 +818,11 @@ function movement.create_waypoints(vault)
 			--position = myutil.random_in_circle(vault.entity.position, R, innerR),
 			position = myutil.random_in_circle_center_bias(vault.entity.position, R, innerR),
 			preserve_ghosts_and_corpses = true, -- ??
-		}
+		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
 		table.insert(vault.waypoints, waypoint)
+		table.insert(vault.waypoints_pos, waypoint.position)
 	end
 end
 ---@param vault Vault
@@ -830,6 +837,8 @@ function movement.delete_waypoints(vault)
 		
 		vault.waypoints = {}
 		vault.inner_waypoints = {}
+		vault.waypoints_pos={}
+		vault.inner_waypoints_pos={}
 	--end
 end
 
