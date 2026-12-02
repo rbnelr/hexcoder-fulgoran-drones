@@ -2,7 +2,7 @@
 -- FMTK's profiler is gone since FMTK 2.1.2 (native debug adapter), and line hooks would need --enable-unsafe-lua-debug-api
 -- control.lua calls wrap_script() before control.events registers its handlers, and wrap_modules() after all requires
 -- each wrapped function gets one LuaProfiler (restarted and stopped around each call): inclusive time (callees included, so the column doesn't sum up), only the outermost call of recursion is timed
--- not covered: local functions (show up inside their callers), functions captured as locals before wrapping (e.g. per tile helpers in ore_tracking)
+-- not covered: local functions (show up inside their callers), functions captured as locals before wrapping (e.g. per tile helpers in ore_tracking); a module can time those itself with wrap/section/counter (see the sections region, used by bot_movement)
 -- LuaProfiler values can only be printed, not read as numbers, so the report is unsorted (sorted by name)
 -- /vaults-profile [reset]: writes script-output/vaults-profile.txt (name, calls, total), reset clears all timers
 -- an error inside a wrapped function (only matters where it is caught by pcall) leaves its clock running and depth up until the next reset
@@ -34,26 +34,83 @@ local function finish(e, ...)
 	return ...
 end
 
+---@param name string
+---@return ProfileEntry
+local function get_entry(name)
+	local e = entries[name]
+	if not e then
+		e = { total=helpers.create_profiler(true), calls=0, depth=0 }
+		entries[name] = e
+	end
+	return e
+end
+
+---@param e ProfileEntry
+---@param func function
+---@return function
+local function make_wrapper(e, func)
+	return function(...)
+		e.calls = e.calls + 1
+		if e.depth == 0 then e.total.restart() end
+		e.depth = e.depth + 1
+		return finish(e, func(...))
+	end
+end
+
 -- calls with the same name share one entry
 ---@param name string
 ---@param func function
 ---@return function
 function profiling.wrap(name, func)
 	if wrappers[func] then return func end
-	local e = entries[name]
-	if not e then
-		e = { total=helpers.create_profiler(true), calls=0, depth=0 }
-		entries[name] = e
-	end
-	local wrapper = function(...)
-		e.calls = e.calls + 1
-		if e.depth == 0 then e.total.restart() end
-		e.depth = e.depth + 1
-		return finish(e, func(...))
-	end
+	local wrapper = make_wrapper(get_entry(name), func)
 	wrappers[wrapper] = true
 	return wrapper
 end
+
+--#region sections and counters
+
+-- for parts of a function and for local functions (both invisible to wrap_modules), used by the module itself behind const.PROFILE:
+-- a local function can be wrapped after its definition (`f = profiling.wrap("module/f", f)`, callers see the wrapper through the upvalue),
+-- a section times the code between start and stop like a wrapped function (same report line),
+-- a counter sums numbers (counts, list sizes), divide by the calls of a timed line for averages
+-- each timed call costs about the "wrapper overhead" report line, which is included in the callers' times
+
+---@class ProfileCounter
+---@field n number
+
+local counters = {} ---@type table<string, ProfileCounter>
+
+---@param name string
+---@return ProfileEntry
+function profiling.section(name)
+	return get_entry(name)
+end
+
+---@param e ProfileEntry
+function profiling.start(e)
+	e.calls = e.calls + 1
+	if e.depth == 0 then e.total.restart() end
+	e.depth = e.depth + 1
+end
+
+---@param e ProfileEntry
+function profiling.stop(e)
+	finish(e)
+end
+
+---@param name string
+---@return ProfileCounter
+function profiling.counter(name)
+	local c = counters[name]
+	if not c then
+		c = { n=0 }
+		counters[name] = c
+	end
+	return c
+end
+
+--#endregion
 
 -- replaces every function field of tbl (methods too, instances look them up through __index)
 ---@param name string
@@ -146,7 +203,33 @@ function profiling.write_report(player)
 		local e = entries[name]
 		helpers.write_file(file, {"", name, "\t", tostring(e.calls), "\t", e.total, "\n"}, true)
 	end
-	dbg_print(string.format("profile of %d functions (%s) written to script-output/%s", #names, since, file), true, nil, player)
+
+	-- cost of one timed call (wrapper or section) as its caller sees it, measured now on an empty function
+	local N = 10000
+	local tmp = { total=helpers.create_profiler(true), calls=0, depth=0 } ---@type ProfileEntry
+	local wrapped = make_wrapper(tmp, function() end)
+	local overhead = helpers.create_profiler()
+	for _=1,N do wrapped() end
+	overhead.stop()
+	overhead.divide(N)
+	helpers.write_file(file, {"", "wrapper overhead (per call)\t", tostring(N), "\t", overhead, "\n"}, true)
+
+	local cnames = {}
+	for name,c in pairs(counters) do
+		if c.n ~= 0 then
+			table.insert(cnames, name)
+		end
+	end
+	if #cnames > 0 then
+		table.sort(cnames)
+		helpers.write_file(file, "\ncounter\tsum\tper tick\n", true)
+		for _,name in ipairs(cnames) do
+			local n = counters[name].n
+			helpers.write_file(file, string.format("%s\t%s\t%s\n", name, tostring(n),
+				reset_tick and string.format("%.3f", n / math.max(ticks, 1)) or "?"), true)
+		end
+	end
+	dbg_print(string.format("profile of %d functions, %d counters (%s) written to script-output/%s", #names, #cnames, since, file), true, nil, player)
 end
 
 function profiling.reset()
@@ -155,6 +238,9 @@ function profiling.reset()
 		e.total.stop()
 		e.calls = 0
 		e.depth = 0
+	end
+	for _,c in pairs(counters) do
+		c.n = 0
 	end
 	reset_tick = game.tick
 end

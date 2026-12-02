@@ -3,6 +3,36 @@ local myutil = require("lib.myutil")
 local spawning = require("control.spawning") -- spawning must not require this file (it hands new bots over via the register_new_bot callback)
 local movement = {}
 
+--#region profiling
+
+-- const.PROFILE only: local functions are wrapped at the end of the file, sections time parts of functions, counters give the sizes behind the times
+-- (the report lists counters as sums, divide by the calls of the matching timed line for averages)
+local prof = const.PROFILE and require("control.profiling") or nil
+local P_CLOSEST     = prof and prof.section("movement/pick_target: get_closest") --[[@as ProfileEntry]]
+local P_REBUILD     = prof and prof.section("movement/get_target_list: rebuild") --[[@as ProfileEntry]]
+local P_SORT        = prof and prof.section("movement.update: sort + pop dead") --[[@as ProfileEntry]]
+local C = prof and { ---@type table<string, ProfileCounter>
+	groups         = prof.counter("movement.update: groups (per call)"),
+	updates        = prof.counter("movement.update: group updates"),
+	capped         = prof.counter("movement.update: capped (more groups due than MAX_GROUPS_PER_TICK)"),
+	new_groups     = prof.counter("movement.update: group updates of new groups"),
+	late           = prof.counter("movement.update: ticks late (per group update minus new groups)"),
+	bots           = prof.counter("movement/update_group: bots (per update, before prune)"),
+	remaining      = prof.counter("movement/pick_target: target_list entries (per pick)"),
+	stale          = prof.counter("movement/pick_target: stale entries dropped (invalid or disabled)"),
+	pick_close     = prof.counter("movement/choose_next_target: -> closest target"),
+	pick_list      = prof.counter("movement/choose_next_target: -> random target"),
+	pick_rejected  = prof.counter("movement/choose_next_target: -> waypoint (no target or all claimed)"),
+	pick_break_off = prof.counter("movement/choose_next_target: -> waypoint (break off)"),
+	invalidated    = prof.counter("movement.invalidate_target_lists: calls (disabled or enabled again)"),
+	rebuilds       = prof.counter("movement/get_target_list: rebuilds"),
+	join_calls     = prof.counter("movement/regroup: try_join_other_group calls"),
+	joined         = prof.counter("movement/regroup: joined other group"),
+	disband        = prof.counter("movement/regroup: disbands"),
+} or nil
+
+--#endregion
+
 local MAX_GROUPS_PER_TICK = 3
 
 local DRAW_TARGET_LINES = false
@@ -17,7 +47,7 @@ local DRAW_WAYPOINTS = false
 ---@field next_tick MapTick -- tick the group is updated next
 ---@field config integer -- RETURNING_CONFIG for returning groups (bots fly to the vault and descend, never joined by others)
 ---@field target LuaEntity? -- target the group is moving to
----@field target_un integer? -- target's unit_number while it counts in vault.claims (nil for waypoints), only set_target changes it
+---@field target_un integer? -- target's claim key while it counts in vault.claims (see claims), only set_target changes it
 
 -- config codes:
 -- #destroyer, #distractor, #defenders
@@ -144,15 +174,20 @@ end
 
 --#region claims
 
--- vault.claims[unit_number] = number of groups targeting it, so groups spread over the targets
--- set_target is the only place that changes it (plus movement.kill_all_bots resetting it), waypoints and the vault have no unit_number and aren't counted
+-- vault.claims[key] = number of groups targeting it, so groups spread over the targets and waypoints
+-- keys: targets by unit_number, waypoints (simple-entities, no unit_number) by -index into their list (WAYPOINT_KEY / INNER_WAYPOINT_KEY base)
+-- (waypoint indices are reused when a new wave recreates the waypoints, so their counts can be off by the groups still on old ones, reset when the vault goes inactive)
+-- set_target is the only place that changes it (plus resets in movement.kill_all_bots and Vault:end_wave), the vault entity fallback has no key
 
 local CLAIM_ACCEPT = 0.5 -- chance to take a target per group already on it (0.5^n), ~2 groups per target
+local WAYPOINT_KEY = 0
+local INNER_WAYPOINT_KEY = -1000
 
 ---@param vault Vault
 ---@param group BotGroup
 ---@param target LuaEntity? -- valid or nil
-local function set_target(vault, group, target)
+---@param key integer? -- claim key of the target, nil: not counted
+local function set_target(vault, group, target, key)
 	local claims = vault.claims
 	if not claims then -- vaults from saves before claims existed
 		claims = {}
@@ -165,21 +200,20 @@ local function set_target(vault, group, target)
 		claims[old] = n > 0 and n or nil
 	end
 
-	local un = target and target.unit_number
-	if un then
-		claims[un] = (claims[un] or 0) + 1
+	if key then
+		claims[key] = (claims[key] or 0) + 1
 	end
 	group.target = target
-	group.target_un = un
+	group.target_un = key
 end
 
 -- release the group's own claim (set_target(nil)) before choosing, or it counts itself
 ---@param vault Vault
----@param target LuaEntity
+---@param key integer
 ---@return boolean
-local function claim_accepted(vault, target)
+local function claim_accepted(vault, key)
 	local claims = vault.claims
-	local n = claims and claims[target.unit_number]
+	local n = claims and claims[key]
 	return n == nil or math.random() < CLAIM_ACCEPT ^ n
 end
 
@@ -190,7 +224,7 @@ end
 ---@param group BotGroup
 local function kill_group(vault, group)
 	group.next_tick = math.huge
-	set_target(vault, group, nil)
+	set_target(vault, group, nil, nil)
 end
 
 ---@param group BotGroup
@@ -242,92 +276,223 @@ end
 
 --#endregion
 
--- choose bot target when it wants to switch
--- TODO: track how many bots are targeting which target and bias against it, so attacks are more spread out
+--#region target search
+
+-- remove an entity from a target list (swap with last), also drops invalid entries on the way
+---@param list LuaEntity[]
+---@param entity LuaEntity? -- valid (== on an invalid one may error), nil: only drop invalid entries
+local function remove_from_list(list, entity)
+	local n = #list
+	local i = 1
+	while i <= n do
+		local t = list[i]
+		if not t.valid or t == entity then
+			list[i] = list[n]
+			list[n] = nil
+			n = n - 1
+		else
+			i = i + 1
+		end
+	end
+end
+
+-- vault.target_list: array of the enabled targets for get_closest and random picks, rebuilt from vault.targets when needed
+-- nil = changed since the last rebuild: update_targets (poll), Vault:add_target (built), Vault.remove_target (mined, died),
+-- invalidate_target_lists (disabled: enters storage.poll_repaired, enabled again: leaves it)
+-- cheap while targets rarely change state (no repairs during a wave), a rebuild per change otherwise
+-- alternative if rebuilds show up in profiles: an index map (unit_number -> array index) and swap-remove on disable
+
+-- target disabled or enabled again: mark the lists of all vaults that have it (it can be in two)
+---@param id unit_number
+function movement.invalidate_target_lists(id)
+	if C then C.invalidated.n = C.invalidated.n + 1 end
+	for _,vault in pairs(storage.vaults or {}) do
+		local targets = vault.targets
+		if targets and targets[id] then
+			vault.target_list = nil
+		end
+	end
+end
+
+-- enabled = not in storage.poll_repaired (disabled by drones until restored), invalid ones (destroyed without an event) are dropped from targets
+---@param vault Vault
+---@return LuaEntity[]
+local function get_target_list(vault)
+	local list = vault.target_list
+	if list then return list end
+	
+	if C then C.rebuilds.n = C.rebuilds.n + 1 end
+	if prof then prof.start(P_REBUILD) end
+	list = {}
+	local n = 0
+	local targets = vault.targets or {}
+	local disabled = storage.poll_repaired or {}
+	for id,e in pairs(targets) do
+		if not disabled[id] then
+			if e.valid then
+				n = n + 1
+				list[n] = e
+			else
+				targets[id] = nil -- assigning nil to the current key is safe during pairs
+			end
+		end
+	end
+	vault.target_list = list
+	if prof then prof.stop(P_REBUILD) end
+	return list
+end
+
+-- first choice the closest target, else the closest of 3 random picks, both subject to claims (claim_accepted)
+-- entries that turned invalid (destroyed without an event) or non-military are dropped from the list when they come up
+---@param vault Vault
+---@param surface LuaSurface
+---@param pos MapPosition
+---@return LuaEntity? target
+---@return integer? key
+local function pick_target(vault, surface, pos)
+	local list = get_target_list(vault)
+	if C then C.remaining.n = C.remaining.n + #list end
+
+	if prof then prof.start(P_CLOSEST) end
+	-- pcall: get_closest might not accept invalid entities, then clean the list and retry once
+	local ok, closest = pcall(surface.get_closest, pos, list)
+	if not ok then
+		remove_from_list(list, nil)
+		closest = surface.get_closest(pos, list)
+	end
+	if prof then prof.stop(P_CLOSEST) end
+
+	if closest then
+		if closest.valid and closest.is_military_target then
+			local key = closest.unit_number
+			if claim_accepted(vault, key) then
+				if C then C.pick_close.n = C.pick_close.n + 1 end
+				return closest, key
+			end
+		else
+			if C then C.stale.n = C.stale.n + 1 end
+			remove_from_list(list, closest.valid and closest or nil)
+		end
+	end
+
+	-- alternative: random target within RETARGET_DIST
+	--local close = vault.entity.surface.find_entities_filtered{position=bot.position, radius=const.RETARGET_DIST,
+	--	type = const.TARGETS, is_military_target=true}
+	--local R = const.VAULT_DEFENSE_RADIUS
+	--local count = #close
+	--if count > 0 then
+	--	for i=1,3 do
+	--		local idx = math.floor(rnd * (count-0.001))+1
+	--		local targ = close[idx]
+	--		-- TODO: distance check is not actually needed since radius is already circular?
+	--		-- technically it's circle-touches-bounding-box vs distance to center, but we don't care about that...
+	--		-- and if this can't fail this weird retry loop is not even needed!
+	--		if common.check_distance(targ.position, vault.entity.position, R) then
+	--			return targ
+	--		end
+	--		rnd = math.random() -- new random to pick other target
+	--	end
+	--end
+
+	local n = #list
+	local best, best_key, best_d2
+	for try=1,3 do
+		if n == 0 then break end
+		local i = math.random(n)
+		local t = list[i]
+		if not (t.valid and t.is_military_target) then
+			if C then C.stale.n = C.stale.n + 1 end
+			list[i] = list[n]
+			list[n] = nil
+			n = n - 1
+		else
+			local key = t.unit_number
+			if claim_accepted(vault, key) then
+				local p = t.position
+				local dx, dy = p.x - pos.x, p.y - pos.y
+				local d2 = dx*dx + dy*dy
+				if not best_d2 or d2 < best_d2 then
+					best, best_key, best_d2 = t, key, d2
+				end
+			end
+		end
+	end
+	if best and C then C.pick_list.n = C.pick_list.n + 1 end
+	return best, best_key
+end
+
+-- closest of 3 random waypoints, subject to claims, if all are claimed the closest valid one anyway
+---@param vault Vault
+---@param pos MapPosition
+---@param waypoints LuaEntity[]
+---@param key_base integer
+---@return LuaEntity? waypoint
+---@return integer? key
+local function pick_waypoint(vault, pos, waypoints, key_base)
+	local n = #waypoints
+	if n == 0 then return nil end
+
+	local best, best_key, best_d2
+	local any, any_key, any_d2 -- ignoring claims
+	for try=1,3 do
+		local i = math.random(n)
+		local w = waypoints[i]
+		if w.valid then
+			local key = key_base - i
+			local p = w.position
+			local dx, dy = p.x - pos.x, p.y - pos.y
+			local d2 = dx*dx + dy*dy
+			if not any_d2 or d2 < any_d2 then
+				any, any_key, any_d2 = w, key, d2
+			end
+			if claim_accepted(vault, key) and (not best_d2 or d2 < best_d2) then
+				best, best_key, best_d2 = w, key, d2
+			end
+		end
+	end
+	if best then return best, best_key end
+	return any, any_key
+end
+
+-- choose bot target when it wants to switch: targets fall back to waypoints, waypoints to the vault itself
 ---@param strategy "attack"|"distract"
 ---@param bot LuaEntity
 ---@param vault Vault
----@return LuaEntity
+---@return LuaEntity target
+---@return integer? key -- claim key, nil for the vault fallback
 local function choose_next_target(strategy, bot, vault)
-	local R = const.VAULT_DEFENSE_RADIUS
-	
+	local pos = bot.position
+
 	-- break off = got to waypoint
 	local break_off = math.random() < 0.08
-	local rnd = math.random()
-	
-	local waypoints
+
+	local waypoints, key_base
 	if strategy == "distract" then
-		waypoints = vault.inner_waypoints
+		waypoints, key_base = vault.inner_waypoints, INNER_WAYPOINT_KEY
 		break_off = true
 	else
-		waypoints = vault.waypoints
+		waypoints, key_base = vault.waypoints, WAYPOINT_KEY
 	end
-	
+
 	if not break_off then
-		-- to consider: LuaSurface.find_nearest_enemy
-		-- to consider: LuaSurface.get_closest
-		
-		-- check for close targets (TODO: may be the main cost of this code?)
-		local close = vault.entity.surface.find_entities_filtered{position=bot.position, radius=const.RETARGET_DIST,
-			type = const.TARGETS, is_military_target=true}
-		-- up to 3 random picks, targets other groups already have are skipped by chance (claim_accepted)
-		local close_count = #close
-		if close_count > 0 then
-			for try=1,3 do
-				local targ = close[math.random(close_count)]
-				if claim_accepted(vault, targ) then return targ end
-			end
-		end
-		--local count = #close
-		--if count > 0 then
-		--	for i=1,3 do
-		--		local idx = math.floor(rnd * (count-0.001))+1
-		--		local targ = close[idx]
-		--		-- TODO: distance check is not actually needed since radius is already circular?
-		--		-- technically it's circle-touches-bounding-box vs distance to center, but we don't care about that...
-		--		-- and if this can't fail this weird retry loop is not even needed!
-		--		if common.check_distance(targ.position, vault.entity.position, R) then
-		--			return targ
-		--		end
-		--		rnd = math.random() -- new random to pick other target
-		--	end
-		--end
-		
-		-- no close target found, pick random target
-		-- reuse rnd
-		
-		-- TODO: avoid building temp list by keeping it around?
-		-- how to cull dead or disabled targets from vault.targets?
-		-- lazily swap with last?
-		-- like: pick random, check if valid, if not swap with last and pick that?
-		local list = {}
-		for _,targ in pairs(vault.targets_remaining) do
-			if targ and targ.valid and targ.is_military_target then
-				table.insert(list, targ)
-			end
-		end
-		local count = #list
-		if count > 0 then
-			for try=1,3 do
-				local targ = list[math.random(count)]
-				if claim_accepted(vault, targ) then return targ end
-			end
-		end
-		-- all rejected: waypoint instead of swarming the remaining targets
+		local target, key = pick_target(vault, vault.entity.surface, pos)
+		if target then return target, key end
+		-- no target or all claimed: waypoint instead of swarming the remaining targets
+		if C then C.pick_rejected.n = C.pick_rejected.n + 1 end
+	elseif C then
+		C.pick_break_off.n = C.pick_break_off.n + 1
 	end
-	-- reuse rnd
-	
-	-- no actual target found or wanting to break off, go to waypoint
+
 	-- go to waypoint acts like a random patrol
-	local count = #waypoints
-	local idx = math.floor(rnd * (count-0.001))+1
-	local targ = waypoints[idx]
-	if targ and targ.valid then return targ end
+	local waypoint, key = pick_waypoint(vault, pos, waypoints, key_base)
+	if waypoint then return waypoint, key end
 
 	-- no waypoint found?
 	--assert(vault.entity.valid)
-	return vault.entity
+	return vault.entity, nil
 end
+
+--#endregion
 
 -- returning bots already fly to the vault (owner set in prune_members), descend them once close enough to the shaft center
 ---@param vault Vault
@@ -435,13 +600,16 @@ local function regroup(vault, group, b, is_wp)
 	local groups = vault.bot_movement
 	local groups_count = #groups
 	local disband = math.random() < (is_wp and b.disband_wp or b.disband)
+	if C and disband then C.disband.n = C.disband.n + 1 end
 
 	local leader_changed = false
 	for t=1,#CODES do
 		local code = CODES[t]
 		for j=type_count(group.config, code)-1, 0, -1 do
 			local bot = group[code + j]
+			if C then C.join_calls.n = C.join_calls.n + 1 end
 			if try_join_other_group(groups, groups_count, group, disband and 0 or group.config, bot, code) then
+				if C then C.joined.n = C.joined.n + 1 end
 				remove_member(group, code, j)
 				leader_changed = leader_changed or (code == DESTROYER and j == 0)
 			elseif disband then
@@ -501,6 +669,10 @@ local function update_group(vault, group, cur_tick)
 		return
 	end
 
+	if C then
+		local config = group.config
+		C.bots.n = C.bots.n + type_count(config, DESTROYER) + type_count(config, DISTRACTOR) + type_count(config, DEFENDER)
+	end
 	local leader_changed = prune_members(vault, group, cur_tick)
 	if group.config == 0 then
 		kill_group(vault, group)
@@ -524,10 +696,11 @@ local function update_group(vault, group, cur_tick)
 		target = nil
 	end
 	if target == nil then
-		set_target(vault, group, nil) -- release the own claim first, see claim_accepted
-		target = choose_next_target(b.strategy, center_bot, vault)
+		set_target(vault, group, nil, nil) -- release the own claim first, see claim_accepted
+		local key
+		target, key = choose_next_target(b.strategy, center_bot, vault)
 		apply_owners(group, target)
-		set_target(vault, group, target)
+		set_target(vault, group, target, key)
 	elseif leader_changed then
 		-- the leader left (died, returning, joined another group), followers would still follow it
 		apply_owners(group, target)
@@ -622,12 +795,29 @@ function movement.update(vault, cur_tick)
 			break
 		end
 
+		if C then
+			C.updates.n = C.updates.n + 1
+			if group.next_tick == 0 then -- new groups (spawned, disbanded) are due at once
+				C.new_groups.n = C.new_groups.n + 1
+			else
+				C.late.n = C.late.n + (cur_tick - group.next_tick)
+			end
+		end
 		update_group(vault, group, cur_tick)
 
 		any_changed = true
 	end
+	if C then
+		C.groups.n = C.groups.n + #groups
+		-- groups past the first MAX_GROUPS_PER_TICK aren't touched yet, so their next_tick is still the old one
+		local next_group = groups[MAX_GROUPS_PER_TICK + 1]
+		if next_group and next_group.next_tick <= cur_tick then
+			C.capped.n = C.capped.n + 1
+		end
+	end
 
 	if any_changed then
+		if prof then prof.start(P_SORT) end
 		table.sort(groups, group_tick_comp)
 
 		local groups_count = #groups
@@ -635,6 +825,7 @@ function movement.update(vault, cur_tick)
 			groups[groups_count] = nil
 			groups_count = groups_count - 1
 		end
+		if prof then prof.stop(P_SORT) end
 	end
 
 	if const.DEBUG then
@@ -728,5 +919,20 @@ function movement.delete_waypoints(vault)
 end
 
 --#endregion
+
+-- after all definitions, the callers above see the wrappers through their upvalues
+-- per group or per target pick only: per bot helpers (try_join_other_group, add_member, owner_for) would cost more in the wrapper than they do, see the counters instead
+if prof then
+	update_group           = prof.wrap("movement/update_group", update_group)
+	update_returning_group = prof.wrap("movement/update_returning_group", update_returning_group)
+	prune_members          = prof.wrap("movement/prune_members", prune_members)
+	regroup                = prof.wrap("movement/regroup", regroup)
+	should_switch          = prof.wrap("movement/should_switch", should_switch)
+	choose_next_target     = prof.wrap("movement/choose_next_target", choose_next_target)
+	pick_target            = prof.wrap("movement/pick_target", pick_target)
+	pick_waypoint          = prof.wrap("movement/pick_waypoint", pick_waypoint)
+	apply_owners           = prof.wrap("movement/apply_owners", apply_owners)
+	set_target             = prof.wrap("movement/set_target", set_target)
+end
 
 return movement

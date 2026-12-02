@@ -61,7 +61,8 @@ local function on_entity_create(event)
 		dmg.on_entity_event(entity)
 		
 		for _,vault in pairs(find_nearby_vaults(entity.surface, entity.position)) do
-			vault:update_targets()
+			vault:add_target(entity)
+			
 			if entity.type == "mining-drill" then
 				local ve = vault.entity
 				vault.scrap_tracker:on_drill_built(ve.surface, ve.position, const.VAULT_DEFENSE_RADIUS)
@@ -99,15 +100,31 @@ local function on_built_entity(event)
 	end
 	on_entity_create(event)
 end
+-- mined targets leave the vault target lists (died: on_entity_died)
+---@param event EventData.on_player_mined_entity|EventData.on_robot_mined_entity|EventData.script_raised_destroy
+local function on_target_mined(event)
+	init()
+	Vault.remove_target(event.entity.unit_number)
+	
+	for _,vault in pairs(find_nearby_vaults(surface, entity.position)) do
+		vault:remove_target(entity)
+	end
+end
 ---@param event EventData.on_entity_died
 local function on_entity_died(event)
-	if event.entity.surface.name == "fulgora" then
-		if const.IS_TARGET[event.entity.type] then
+	local entity = event.entity
+	local surface = entity.surface
+	if surface.name == "fulgora" then
+		if const.IS_TARGET[entity.type] then
 			-- TODO: why am I calling this again? I think to reset non-military state so that revived entity will actually get attacked
 			-- currently entities are prevented from dying to enemies (but player could kill them)
 			-- except Vault:update_targets handles military target state, this even might be useless
-			dmg.on_entity_event(event.entity)
-		--elseif const.IS_DRONE[event.entity.name] then
+			dmg.on_entity_event(entity)
+			
+			for _,vault in pairs(find_nearby_vaults(surface, entity.position)) do
+				vault:remove_target(entity)
+			end
+		--elseif const.IS_DRONE[entity.name] then
 		--	dead_bots.on_bot_died(event)
 		end
 		--remove_alert(event)
@@ -255,6 +272,9 @@ local function register_all()
 	script.on_event(defines.events.on_entity_cloned, on_entity_create, built_filter) -- source to destination
 
 	script.on_event(defines.events.on_entity_died, on_entity_died, died_filter)
+	script.on_event(defines.events.on_player_mined_entity, on_target_mined, dmg.filter_targets)
+	script.on_event(defines.events.on_robot_mined_entity, on_target_mined, dmg.filter_targets)
+	script.on_event(defines.events.script_raised_destroy, on_target_mined, dmg.filter_targets)
 	script.on_event(defines.events.on_entity_damaged, dmg.on_entity_damaged, dmg.filter_targets_on_dmg)
 	script.on_event(defines.events.on_chunk_generated, on_chunk_generated)
 	script.on_event(defines.events.on_trigger_created_entity, function(event) spawning.on_trigger_created_entity(event, movement.register_new_bot) end)

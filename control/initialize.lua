@@ -14,6 +14,7 @@ local dead_bots = require("control.dead_bots")
 ---@field vaults table<obj_id, Vault> -- all registed vaults, should be all since init() and chunkgen register them as soon as they appear
 ---@field poll_vaults StaggerTickState -- stagger_tick state for vaults
 ---@field active_vaults table<obj_id, Vault> -- waves with active waves only
+---@field target_vaults TargetVaultLookup
 ---
 ---@field update_drill_connections table<chunk_key, BoundingBox>
 ---
@@ -60,6 +61,7 @@ function init(convert_scrap)
 	
 	if s.vaults == nil then s.vaults = {} end
 	if s.active_vaults == nil then s.active_vaults = {} end
+	if s.target_vaults == nil then s.target_vaults = {} end
 	if s.update_drill_connections == nil then s.update_drill_connections = {} end
 	if s.poll_vaults == nil then s.poll_vaults = {} end
 	if s.poll_repaired == nil then s.poll_repaired = {} end
