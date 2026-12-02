@@ -276,26 +276,7 @@ end
 
 --#region target search
 
--- remove an entity from a target list (swap with last), also drops invalid entries on the way
----@param list LuaEntity[]
----@param entity LuaEntity? -- valid (== on an invalid one may error), nil: only drop invalid entries
-local function remove_from_list(list, entity)
-	local n = #list
-	local i = 1
-	while i <= n do
-		local t = list[i]
-		if not t.valid or t == entity then
-			list[i] = list[n]
-			list[n] = nil
-			n = n - 1
-		else
-			i = i + 1
-		end
-	end
-end
-
 -- first choice the closest target, else the closest of 3 random picks, both subject to claims (claim_accepted)
--- entries that turned invalid (destroyed without an event) or non-military are dropped from the list when they come up
 ---@param vault Vault
 ---@param surface LuaSurface
 ---@param pos MapPosition
@@ -306,66 +287,44 @@ local function pick_target(vault, surface, pos)
 	if C then C.remaining.n = C.remaining.n + #list end
 
 	if prof then prof.start(P_CLOSEST) end
-	-- pcall: get_closest might not accept invalid entities, then clean the list and retry once
+	-- pcall: get_closest errors on invalid entities, then rebuild the list and retry once
+	-- this does not seem to add any significant perf overhead, and even with all possible handlers, scripts can still delete entities so this could crash
 	local ok, closest = pcall(surface.get_closest, pos, list)
 	if not ok then
-		remove_from_list(list, nil)
+		-- any entity in the target list is invalid, rebuild the entire list to ensure no invalid entries
+		-- after this check no targets need to be checked for valid!
+		if C then C.stale.n = C.stale.n + 1 end
+		vault.target_list = nil
+		list = vault:get_target_list()
 		closest = surface.get_closest(pos, list)
 	end
 	if prof then prof.stop(P_CLOSEST) end
 
+	-- no targets are checked for valid or for is_military_target
+	-- all are valid due to the pcall(get_closest) check
+	-- all targets should be military if our code invalidates the target list correctly and no other mods mess with is_military_target
+	-- in the worst case drones will fly at a disabled building (and still not actually shoot at it)
+
 	if closest then
-		if closest.valid and closest.is_military_target then
-			local key = closest.unit_number ---@cast key -nil
-			if claim_accepted(vault, key) then
-				if C then C.pick_close.n = C.pick_close.n + 1 end
-				return closest, key
-			end
-		else
-			if C then C.stale.n = C.stale.n + 1 end
-			remove_from_list(list, closest.valid and closest or nil)
+		local key = closest.unit_number ---@cast key -nil
+		if claim_accepted(vault, key) then
+			if C then C.pick_close.n = C.pick_close.n + 1 end
+			return closest, key
 		end
 	end
 
-	-- alternative: random target within RETARGET_DIST
-	--local close = vault.entity.surface.find_entities_filtered{position=bot.position, radius=const.RETARGET_DIST,
-	--	type = const.TARGETS, is_military_target=true}
-	--local R = const.VAULT_DEFENSE_RADIUS
-	--local count = #close
-	--if count > 0 then
-	--	for i=1,3 do
-	--		local idx = math.floor(rnd * (count-0.001))+1
-	--		local targ = close[idx]
-	--		-- TODO: distance check is not actually needed since radius is already circular?
-	--		-- technically it's circle-touches-bounding-box vs distance to center, but we don't care about that...
-	--		-- and if this can't fail this weird retry loop is not even needed!
-	--		if common.check_distance(targ.position, vault.entity.position, R) then
-	--			return targ
-	--		end
-	--		rnd = math.random() -- new random to pick other target
-	--	end
-	--end
-
 	local n = #list
+	if n == 0 then return nil end
 	local best, best_key, best_d2
 	for try=1,3 do
-		if n == 0 then break end
-		local i = math.random(n)
-		local t = list[i]
-		if not (t.valid and t.is_military_target) then
-			if C then C.stale.n = C.stale.n + 1 end
-			list[i] = list[n]
-			list[n] = nil
-			n = n - 1
-		else
-			local key = t.unit_number ---@cast key -nil
-			if claim_accepted(vault, key) then
-				local p = t.position
-				local dx, dy = p.x - pos.x, p.y - pos.y
-				local d2 = dx*dx + dy*dy
-				if not best_d2 or d2 < best_d2 then
-					best, best_key, best_d2 = t, key, d2
-				end
+		local t = list[math.random(n)]
+		local key = t.unit_number ---@cast key -nil
+		if claim_accepted(vault, key) then
+			local p = t.position
+			local dx, dy = p.x - pos.x, p.y - pos.y
+			local d2 = dx*dx + dy*dy
+			if not best_d2 or d2 < best_d2 then
+				best, best_key, best_d2 = t, key, d2
 			end
 		end
 	end
@@ -861,13 +820,17 @@ function movement.create_waypoints(vault)
 end
 ---@param vault Vault
 function movement.delete_waypoints(vault)
-	if vault.waypoints then
+	--if vault.waypoints then -- never nil right now
 		for _,e in pairs(vault.waypoints) do
 			e.destroy()
 		end
-	end
-	vault.waypoints = {}
-	vault.inner_waypoints = {}
+		for _,e in pairs(vault.inner_waypoints) do
+			e.destroy() -- destroy already destroyed shared waypoints ok, make sure to destroy center ones
+		end
+		
+		vault.waypoints = {}
+		vault.inner_waypoints = {}
+	--end
 end
 
 --#endregion

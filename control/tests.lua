@@ -1206,6 +1206,7 @@ local function wave_test(player, entities, cmd, profile)
 	end
 
 	local function cleanup()
+		if profile and profiling then profiling.pause() end
 		recording = false
 		unhook_events(saved_handlers)
 		for _,v in pairs(storage.vaults) do
@@ -1223,6 +1224,7 @@ local function wave_test(player, entities, cmd, profile)
 		surface.daytime, surface.freeze_daytime = orig_daytime, orig_freeze
 		if profile and profiling then
 			game.speed = 1
+			profiling.resume()
 			profiling.write_report(player)
 		else
 			print_and_log("Wave test done -> script-output/"..filename, player)
@@ -1240,7 +1242,10 @@ local function wave_test(player, entities, cmd, profile)
 		run = runs[idx]
 
 		if phase == "reset" then
-			if reset() == 0 then -- all vaults gone
+			if profile and profiling then profiling.pause() end -- site resets are test setup, not game cost
+			local active = reset()
+			if profile and profiling then profiling.resume() end
+			if active == 0 then -- all vaults gone
 				idx = idx + 1
 				if idx > #runs then
 					cleanup()

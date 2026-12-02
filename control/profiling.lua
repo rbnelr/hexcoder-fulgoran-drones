@@ -25,6 +25,8 @@ for name,id in pairs(defines.events) do
 	event_names[id] = name
 end
 
+local paused = false -- profiling.pause: wrappers and sections only call through
+
 ---@param e ProfileEntry
 local function finish(e, ...)
 	e.depth = e.depth - 1
@@ -50,6 +52,7 @@ end
 ---@return function
 local function make_wrapper(e, func)
 	return function(...)
+		if paused then return func(...) end
 		e.calls = e.calls + 1
 		if e.depth == 0 then e.total.restart() end
 		e.depth = e.depth + 1
@@ -89,6 +92,7 @@ end
 
 ---@param e ProfileEntry
 function profiling.start(e)
+	if paused then return end
 	e.calls = e.calls + 1
 	if e.depth == 0 then e.total.restart() end
 	e.depth = e.depth + 1
@@ -96,7 +100,26 @@ end
 
 ---@param e ProfileEntry
 function profiling.stop(e)
+	if paused then return end
 	finish(e)
+end
+
+-- excludes a stretch of work (e.g. test setup) from the report: running timers stop and calls in between aren't counted
+-- (a section must not be open across pause or resume)
+function profiling.pause()
+	if paused then return end
+	paused = true
+	for _,e in pairs(entries) do
+		if e.depth > 0 then e.total.stop() end
+	end
+end
+
+function profiling.resume()
+	if not paused then return end
+	paused = false
+	for _,e in pairs(entries) do
+		if e.depth > 0 then e.total.restart() end
+	end
 end
 
 ---@param name string

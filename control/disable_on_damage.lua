@@ -20,6 +20,13 @@
 local const = require("const")
 local dmg = {}
 
+-- const.PROFILE only: sections inside building_fully_damaged
+local prof = const.PROFILE and require("control.profiling") or nil
+local P_FLAGS  = prof and prof.section("dmg.building_fully_damaged: is_military_target + disabled_by_script") --[[@as ProfileEntry]]
+local P_STATUS = prof and prof.section("dmg.building_fully_damaged: custom_status") --[[@as ProfileEntry]]
+local P_FRIEND = prof and prof.section("dmg.building_fully_damaged: set_friend") --[[@as ProfileEntry]]
+local P_SPRITE = prof and prof.section("dmg.building_fully_damaged: draw_sprite") --[[@as ProfileEntry]]
+
 ---@type fun(id:unit_number)
 dmg.invalidate_target_lists = nil -- HACK: actually in vault
 
@@ -38,18 +45,23 @@ dmg.STATUS_LABEL = "damaged by drones" -- custom_status label, tells our disable
 ---@param force LuaForce
 function dmg.building_fully_damaged(id, e, force)
 	
+	if prof then prof.start(P_FLAGS) end
 	e.is_military_target = false
 	--storage.marked_military[id] = nil
 
 	e.disabled_by_script = true
+	if prof then prof.stop(P_FLAGS) prof.start(P_STATUS) end
 	e.custom_status = {
 		diode=defines.entity_status_diode.red,
 		label=dmg.STATUS_LABEL
 	}
+	if prof then prof.stop(P_STATUS) end
 	
 	-- workaround to stop drones getting stuck attacking this target
 	-- make drone force non-hostile
+	if prof then prof.start(P_FRIEND) end
 	force.set_friend("player", true) -- set_cease_fire instead?
+	if prof then prof.stop(P_FRIEND) end
 	storage.friend_end_tick = game.tick + 2 -- 1 tick not enough
 	
 	-- start polling disabled building for repairs due to lack of on_entity_repaired API
@@ -57,6 +69,7 @@ function dmg.building_fully_damaged(id, e, force)
 	
 	local data = poll[id]
 	if not data then
+		if prof then prof.start(P_SPRITE) end
 		local status_icon = rendering.draw_sprite{
 			sprite = "virtual-signal/signal-explosion",
 			tint = {1.0,0.85,0,1.0},
@@ -68,6 +81,7 @@ function dmg.building_fully_damaged(id, e, force)
 			render_mode = "game",
 			only_in_alt_mode = true,
 		}
+		if prof then prof.stop(P_SPRITE) end
 		
 		poll[id] = { entity = e, icon = status_icon }
 		dmg.invalidate_target_lists(id) -- target lists exclude buildings in poll_repaired
