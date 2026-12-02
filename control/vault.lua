@@ -1,5 +1,6 @@
 local const = require("const")
-local myutil = require("lib.myutil")
+--local myutil = require("lib.myutil")
+--local common = require("control.common")
 local dmg = require("control.disable_on_damage")
 local ore = require("control.ore_tracking")
 -- spawning and depth_scaling must not require this file (require cycle)
@@ -7,17 +8,13 @@ local spawning = require("control.spawning")
 local depth_scaling = require("control.depth_scaling")
 local movement = require("control.bot_movement")
 
----@alias SingleOrMultiplVaults Vault|table<obj_id, Vault>
----@alias TargetVaultLookup table<unit_number, SingleOrMultiplVaults>
-
 ---@class Vault
 ---@field id obj_id
 ---@field entity LuaEntity
 ---
 ---@field scrap_tracker OreTracker
--- target lists are rebuilt by update_targets (every poll), built targets are added (add_target), mined and died ones removed (Vault.remove_target), entities can be in two vaults' lists
 ---@field targets table<unit_number, LuaEntity> -- all target buildings in radius, incl. disabled ones
----@field target_list LuaEntity[]? -- enabled targets for bot movement (array for get_closest and random picks), rebuilt from targets on demand, nil = changed since (bot_movement get_target_list)
+---@field target_list LuaEntity[]? -- cached enabled targets list for bot movement (array for get_closest and random picks), lazily built, =nil to invalidate
 ---@field mining_drills table<unit_number, LuaEntity> -- drills in radius, ore is only scanned while there are any
 ---
 --- Waves
@@ -57,10 +54,14 @@ local movement = require("control.bot_movement")
 ---@field quality string
 ---@field final_pos MapPosition -- position once reached the top
 
+---@alias VaultSet table<obj_id, Vault>
+---@alias TargetVaultLookup table<unit_number, VaultSet>
+
 ---@class Vault
 local Vault = {}
 Vault.__index = Vault
 
+-- global for now
 ---@param entity LuaEntity
 ---@return Vault?
 ---@return obj_id on_object_destroyed_id
@@ -73,7 +74,7 @@ function get_vault(entity)
 	return vault, id
 end
 
--- global because lua makes circular ref hard, files we require here can't this file
+-- global for now, because lua makes circular ref hard, files we require here can't this file
 ---@param entity LuaEntity
 ---@param source_event? string -- if not on_chunk_generated, may have been mined before
 ---@return Vault
@@ -151,7 +152,10 @@ function Vault:on_destroyed()
 	end
 	
 	-- bots will die on their own, and are safe to orphan
-	-- targets are not bound to vault, and can be forgotten as well
+	
+	for id in pairs(self.targets or {}) do
+		self:unregister_target(id)
+	end
 	
 	-- TODO: reset target military state?
 	
@@ -291,185 +295,12 @@ function Vault:end_wave(kill_bots, repair_buildings)
 	self:update_alert()
 end
 
--- This is sadly really slow, avoid calling it in hot code
----@param surface LuaSurface
----@param position MapPosition
----@return Vault[] nearby_vaults
-function find_nearby_vaults(surface, position)
-	local nearby_vaults = {}
-	for _,v in pairs(surface.find_entities_filtered{name=const.VAULT_NAME, position=position, radius=const.VAULT_DEFENSE_RADIUS}) do
-		local vault = get_or_init_vault(v)
-		table.insert(nearby_vaults, vault)
-	end
-
-	return nearby_vaults
-end
-
----@return Vault[]
-function Vault:find_this_and_overlapping_vaults()
-	local e = self.entity
-	local overlapping = {}
-	-- anything in 2x the radius can overlap
-	for _,ve in pairs(e.surface.find_entities_filtered{name=const.VAULT_NAME, position=e.position, radius=const.VAULT_DEFENSE_RADIUS*2}) do
-		local vault = get_or_init_vault(ve)
-		table.insert(overlapping, vault)
-	end
-	return overlapping
-end
-
--- emulate next() where table is empty
-local function none_next() end
--- emulate next() where table is actually just a single value
----@param single_vault Vault
----@param previous_key integer?
----@return integer? key
----@return Vault? vault
-local function single_next(single_vault, previous_key)
-	if previous_key == nil then
-		return 1, single_vault
-	end
-	-- returns nil, nil
-end
-
----@param entity LuaEntity
----@return fun(s:any, k:integer?):integer?, Vault?
----@return Vault?
-function Vault.get_vaults_for(entity)
-	local vaults = storage.target_vaults[entity.unit_number]
-	
-	if vaults == nil then return none_next end -- iterate nothing
-	if vaults.id ~= nil then return single_next, vaults end -- iterate single vault without creating temporary table
-	return pairs(vaults) -- iterate array of vaults normally
-end
-
----@param entity LuaEntity
-function Vault:register_vault_for(entity)
-	local target_vaults = storage.target_vaults
-	local un = entity.unit_number ---@cast un -nil
-	local vaults = target_vaults[un] ---@type SingleOrMultiplVaults?
-	
-	if vaults == nil then
-		-- not already registered
-		vaults = self
-	elseif vaults.id ~= nil then
-		if vaults == self then
-			return -- already registered
-		end
-		vaults = { [vaults.id]=vaults, [self.id]=self }
-	else
-		if vaults[self.id] ~= nil then
-			return -- already registered
-		end
-		vaults[self.id] = self
-	end
-	
-	target_vaults[un] = vaults
-end
-
----@param entity LuaEntity
-function Vault:unregister_vault_for(entity)
-	local target_vaults = storage.target_vaults
-	local un = entity.unit_number ---@cast un -nil
-	local vaults = target_vaults[un] ---@type SingleOrMultiplVaults?
-	
-	if vaults == nil then
-		-- nothing is registered
-	elseif vaults.id ~= nil then
-		if vaults ~= self then
-			return -- not registered
-		end
-		vaults = nil
-	else
-		if vaults[self.id] == nil then
-			return -- not registered
-		end
-		vaults[self.id] = nil
-		if #vaults == 1 then
-			vaults = next(vaults)
-		end
-	end
-	
-	target_vaults[un] = vaults
-end
-
----@return boolean
-function Vault:has_targets()
-	return next(self.targets) ~= nil
-end
----@return boolean
-function Vault:has_drills()
-	return next(self.mining_drills) ~= nil
-end
-
 -- OreTracker:find_current_mining_rate_and_depth with this vault's position, radius and drills (scans if needed)
 ---@return number mining_rate -- per minute
 ---@return number depth -- 0-1
 function Vault:find_current_mining_rate_and_depth()
 	local e = self.entity
 	return self.scrap_tracker:find_current_mining_rate_and_depth(e.surface, e.position, const.VAULT_DEFENSE_RADIUS, self:has_drills())
-end
-
-function Vault:update_targets()
-	-- build new lists, no cleanup needed for old ones
-	self.targets = {}
-	self.target_list = nil
-	self.mining_drills = {}
-
-	-- technically we scan for center of entity, not bounding box, which is probably fine
-	-- but for drills that means it you can technically have drill that mines ore inside the radius, while itself being outside
-	-- TODO: could handle this, (count it in mining_drills, and potentially even making it a target) but this really shouldn't happen in gameplay
-	for _,entity in pairs(self.entity.surface.find_entities_filtered{
-			position=self.entity.position, radius=const.VAULT_DEFENSE_RADIUS, type=const.TARGETS }) do
-		--game.print(serpent.line(e))
-		local id = entity.unit_number ---@cast id -nil
-
-		dmg.fix_building(id, entity)
-
-		self.targets[id] = entity
-		
-		if not entity.disabled_by_script then
-			entity.is_military_target = true
-		end
-
-		if entity.type == "mining-drill" then
-			self.mining_drills[id] = entity
-		end
-	end
-end
-
--- newly built target in radius (instead of a full update_targets per build)
----@param entity LuaEntity
-function Vault:add_target(entity)
-	local id = entity.unit_number ---@cast id -nil
-	
-	if not entity.disabled_by_script then
-		entity.is_military_target = true
-	end
-	
-	self.targets[id] = entity
-	
-	if entity.type == "mining-drill" then
-		self.mining_drills[id] = entity
-	end
-	
-	-- invalidate target_list
-	self.target_list = nil
-end
-
--- target mined or died: drop it from every vault that has it (no position check needed)
----@param id unit_number
-function Vault.remove_target(id)
-	for _,vault in pairs(storage.vaults or {}) do
-		local targets = vault.targets
-		if targets and targets[id] then
-			targets[id] = nil
-			
-			vault.mining_drills[id] = nil
-			
-			-- invalidate target_list
-			vault.target_list = nil
-		end
-	end
 end
 
 -- do alerts not stay until deleted?
@@ -504,5 +335,183 @@ function Vault:update_alert()
 		end
 	end
 end
+
+--#region vault and target tracking
+
+-- This is sadly really slow, avoid calling it in hot code
+---@param surface LuaSurface
+---@param position MapPosition
+---@return Vault[] nearby_vaults
+function find_nearby_vaults(surface, position)
+	local nearby_vaults = {}
+	for _,v in pairs(surface.find_entities_filtered{name=const.VAULT_NAME, position=position, radius=const.VAULT_DEFENSE_RADIUS}) do
+		local vault = get_or_init_vault(v)
+		table.insert(nearby_vaults, vault)
+	end
+
+	return nearby_vaults
+end
+
+---@return Vault[]
+function Vault:find_this_and_overlapping_vaults()
+	local e = self.entity
+	local overlapping = {}
+	-- anything in 2x the radius can overlap
+	for _,ve in pairs(e.surface.find_entities_filtered{name=const.VAULT_NAME, position=e.position, radius=const.VAULT_DEFENSE_RADIUS*2}) do
+		local vault = get_or_init_vault(ve)
+		table.insert(overlapping, vault)
+	end
+	return overlapping
+end
+
+---@param id unit_number
+---@return boolean registered
+function Vault:register_target(id)
+	local target_vaults = storage.target_vaults
+	local vaults = target_vaults[id]
+	
+	if vaults == nil then
+		vaults = {}
+	else
+		if vaults[self.id] ~= nil then return false end -- already registered
+	end
+	vaults[self.id] = self
+	
+	target_vaults[id] = vaults
+	return true
+end
+
+---@param id unit_number
+---@return boolean unregistered
+function Vault:unregister_target(id)
+	local target_vaults = storage.target_vaults
+	local vaults = target_vaults[id] ---@type VaultSet?
+	
+	if vaults == nil then
+		return false -- nothing is registered
+	else
+		if vaults[self.id] == nil then
+			return false -- not registered
+		end
+		vaults[self.id] = nil
+		if next(vaults) == nil then
+			vaults = nil
+		end
+		
+		target_vaults[id] = vaults
+		return true
+	end
+end
+
+---@return boolean
+function Vault:has_targets()
+	return next(self.targets) ~= nil
+end
+---@return boolean
+function Vault:has_drills()
+	return next(self.mining_drills) ~= nil
+end
+
+function Vault:update_targets()
+	-- build new lists, old targets only to unregister the ones that left (storage.target_vaults)
+	local old_targets = self.targets or {}
+	self.targets = {}
+	self.mining_drills = {}
+	
+	local changed = false
+	
+	-- technically we scan for center of entity, not bounding box, which is probably fine
+	-- but for drills that means it you can technically have drill that mines ore inside the radius, while itself being outside
+	-- TODO: could handle this, (count it in mining_drills, and potentially even making it a target) but this really shouldn't happen in gameplay
+	for _,entity in pairs(self.entity.surface.find_entities_filtered{
+			position=self.entity.position, radius=const.VAULT_DEFENSE_RADIUS, type=const.TARGETS }) do
+		--game.print(serpent.line(e))
+		local id = entity.unit_number ---@cast id -nil
+
+		dmg.fix_building(id, entity)
+
+		self.targets[id] = entity
+		changed = self:register_target(id) or changed
+		
+		if not entity.disabled_by_script then
+			entity.is_military_target = true
+		end
+
+		if entity.type == "mining-drill" then
+			self.mining_drills[id] = entity
+		end
+	end
+	
+	for id,_ in pairs(old_targets) do
+		if not self.targets[id] then
+			self:unregister_target(id)
+			changed = true
+		end
+	end
+	
+	if changed then
+		self.target_list = nil -- invalidate target_list
+	end
+end
+
+-- newly built target in radius of a vault (instead of a full update_targets per build)
+---@param entity LuaEntity
+function Vault:add_target(entity)
+	local id = entity.unit_number ---@cast id -nil
+	
+	if not entity.disabled_by_script then
+		entity.is_military_target = true
+	end
+	
+	self.targets[id] = entity
+	self:register_target(id)
+	
+	if entity.type == "mining-drill" then
+		self.mining_drills[id] = entity
+	end
+	
+	self.target_list = nil -- invalidate target_list
+end
+
+
+-- target added,removed,disabled or re-enabled, need to rebuild target lists in next get_target_list() call
+
+-- invalidate for all vaults this target is registered for
+---@param id unit_number
+function Vault.invalidate_target_lists(id)
+	local vaults = storage.target_vaults[id]
+	if vaults ~= nil then
+		for _,vault in pairs(vaults) do
+			vault.target_list = nil
+		end
+	end
+end
+
+---@return LuaEntity[]
+function Vault:get_target_list()
+	return self.target_list or self:rebuild_target_list()
+end
+
+-- slow path of get_target_list, its own method so the profiler times rebuilds separately
+---@return LuaEntity[]
+function Vault:rebuild_target_list()
+	local list = {}
+	local count = 0
+	local targets = self.targets
+	local disabled = storage.poll_repaired -- check poll_repaired to avoid API call to check is_military_target or disabled_by_script
+	for id,e in pairs(targets) do
+		if not disabled[id] and e.valid then -- need to still check for invalid targets since we don't have handlers for all possible cases
+			count = count + 1
+			list[count] = e
+		end
+	end
+	self.target_list = list
+	return list
+end
+
+-- circular ref HACK:
+dmg.invalidate_target_lists = Vault.invalidate_target_lists
+
+--#endregion
 
 return Vault

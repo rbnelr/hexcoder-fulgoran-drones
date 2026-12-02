@@ -87,6 +87,7 @@ local built_filter = myutil.merge(dmg.filter_targets, {
 --local died_filter = myutil.merge(dmg.filter_targets, drone_filter)
 local died_filter = dmg.filter_targets
 
+-- special wrapper for just player built which includes ghost versions for drills
 -- player builds additionally check drills (and drill ghosts) without ore away from vaults, when the setting allows placing them everywhere
 local player_built_filter = built_filter
 if const.ALLOW_DRILLS_WITHOUT_ORE then
@@ -100,16 +101,11 @@ local function on_built_entity(event)
 	end
 	on_entity_create(event)
 end
--- mined targets leave the vault target lists (died: on_entity_died)
----@param event EventData.on_player_mined_entity|EventData.on_robot_mined_entity|EventData.script_raised_destroy
-local function on_target_mined(event)
-	init()
-	Vault.remove_target(event.entity.unit_number)
-	
-	for _,vault in pairs(find_nearby_vaults(surface, entity.position)) do
-		vault:remove_target(entity)
-	end
-end
+
+-- Not sure this is actually needed at all
+-- There in theory is the danger of a target dying while disabled and the ghost preserving the disabled state somehow
+-- then when revived staying disabled, but I'm not sure I ever actually tested this
+-- TODO: actually test this and just restore buildings on revive (on_built_entity?), then make sure to clear the disabled flag in reset if we want to eliminate this event handler
 ---@param event EventData.on_entity_died
 local function on_entity_died(event)
 	local entity = event.entity
@@ -120,16 +116,17 @@ local function on_entity_died(event)
 			-- currently entities are prevented from dying to enemies (but player could kill them)
 			-- except Vault:update_targets handles military target state, this even might be useless
 			dmg.on_entity_event(entity)
-			
-			for _,vault in pairs(find_nearby_vaults(surface, entity.position)) do
-				vault:remove_target(entity)
-			end
 		--elseif const.IS_DRONE[entity.name] then
 		--	dead_bots.on_bot_died(event)
 		end
 		--remove_alert(event)
 	end
 end
+
+-- don't bother reacting to target buildings mined
+-- update_targets automatically drops them on the next poll of a vault
+-- until then invalid targets don't affect mining rate
+-- drone movement will be mostly unaffected since they will skip invalid targets and usually find a valid one quickly
 
 -- register vaults in newly generated chunks (fresh, nothing can have been mined there yet)
 ---@param event EventData.on_chunk_generated
@@ -265,6 +262,7 @@ local function register_all()
 
 	-- None are triggered by map generator, on_chunk_generated handles newly generated vaults
 	script.on_event(defines.events.on_built_entity, on_built_entity, player_built_filter)
+	
 	script.on_event(defines.events.on_robot_built_entity, on_entity_create, built_filter)
 	script.on_event(defines.events.on_space_platform_built_entity, on_entity_create, built_filter)
 	script.on_event(defines.events.script_raised_built, on_entity_create, built_filter)
@@ -272,9 +270,6 @@ local function register_all()
 	script.on_event(defines.events.on_entity_cloned, on_entity_create, built_filter) -- source to destination
 
 	script.on_event(defines.events.on_entity_died, on_entity_died, died_filter)
-	script.on_event(defines.events.on_player_mined_entity, on_target_mined, dmg.filter_targets)
-	script.on_event(defines.events.on_robot_mined_entity, on_target_mined, dmg.filter_targets)
-	script.on_event(defines.events.script_raised_destroy, on_target_mined, dmg.filter_targets)
 	script.on_event(defines.events.on_entity_damaged, dmg.on_entity_damaged, dmg.filter_targets_on_dmg)
 	script.on_event(defines.events.on_chunk_generated, on_chunk_generated)
 	script.on_event(defines.events.on_trigger_created_entity, function(event) spawning.on_trigger_created_entity(event, movement.register_new_bot) end)

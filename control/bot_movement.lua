@@ -1,5 +1,6 @@
 local const = require("const")
 local myutil = require("lib.myutil")
+--local common = require("control.common")
 local spawning = require("control.spawning") -- spawning must not require this file (it hands new bots over via the register_new_bot callback)
 local movement = {}
 
@@ -9,7 +10,6 @@ local movement = {}
 -- (the report lists counters as sums, divide by the calls of the matching timed line for averages)
 local prof = const.PROFILE and require("control.profiling") or nil
 local P_CLOSEST     = prof and prof.section("movement/pick_target: get_closest") --[[@as ProfileEntry]]
-local P_REBUILD     = prof and prof.section("movement/get_target_list: rebuild") --[[@as ProfileEntry]]
 local P_SORT        = prof and prof.section("movement.update: sort + pop dead") --[[@as ProfileEntry]]
 local C = prof and { ---@type table<string, ProfileCounter>
 	groups         = prof.counter("movement.update: groups (per call)"),
@@ -24,8 +24,6 @@ local C = prof and { ---@type table<string, ProfileCounter>
 	pick_list      = prof.counter("movement/choose_next_target: -> random target"),
 	pick_rejected  = prof.counter("movement/choose_next_target: -> waypoint (no target or all claimed)"),
 	pick_break_off = prof.counter("movement/choose_next_target: -> waypoint (break off)"),
-	invalidated    = prof.counter("movement.invalidate_target_lists: calls (disabled or enabled again)"),
-	rebuilds       = prof.counter("movement/get_target_list: rebuilds"),
 	join_calls     = prof.counter("movement/regroup: try_join_other_group calls"),
 	joined         = prof.counter("movement/regroup: joined other group"),
 	disband        = prof.counter("movement/regroup: disbands"),
@@ -296,52 +294,6 @@ local function remove_from_list(list, entity)
 	end
 end
 
--- vault.target_list: array of the enabled targets for get_closest and random picks, rebuilt from vault.targets when needed
--- nil = changed since the last rebuild: update_targets (poll), Vault:add_target (built), Vault.remove_target (mined, died),
--- invalidate_target_lists (disabled: enters storage.poll_repaired, enabled again: leaves it)
--- cheap while targets rarely change state (no repairs during a wave), a rebuild per change otherwise
--- alternative if rebuilds show up in profiles: an index map (unit_number -> array index) and swap-remove on disable
-
--- target disabled or enabled again: mark the lists of all vaults that have it (it can be in two)
----@param id unit_number
-function movement.invalidate_target_lists(id)
-	if C then C.invalidated.n = C.invalidated.n + 1 end
-	for _,vault in pairs(storage.vaults or {}) do
-		local targets = vault.targets
-		if targets and targets[id] then
-			vault.target_list = nil
-		end
-	end
-end
-
--- enabled = not in storage.poll_repaired (disabled by drones until restored), invalid ones (destroyed without an event) are dropped from targets
----@param vault Vault
----@return LuaEntity[]
-local function get_target_list(vault)
-	local list = vault.target_list
-	if list then return list end
-	
-	if C then C.rebuilds.n = C.rebuilds.n + 1 end
-	if prof then prof.start(P_REBUILD) end
-	list = {}
-	local n = 0
-	local targets = vault.targets or {}
-	local disabled = storage.poll_repaired or {}
-	for id,e in pairs(targets) do
-		if not disabled[id] then
-			if e.valid then
-				n = n + 1
-				list[n] = e
-			else
-				targets[id] = nil -- assigning nil to the current key is safe during pairs
-			end
-		end
-	end
-	vault.target_list = list
-	if prof then prof.stop(P_REBUILD) end
-	return list
-end
-
 -- first choice the closest target, else the closest of 3 random picks, both subject to claims (claim_accepted)
 -- entries that turned invalid (destroyed without an event) or non-military are dropped from the list when they come up
 ---@param vault Vault
@@ -350,7 +302,7 @@ end
 ---@return LuaEntity? target
 ---@return integer? key
 local function pick_target(vault, surface, pos)
-	local list = get_target_list(vault)
+	local list = vault:get_target_list()
 	if C then C.remaining.n = C.remaining.n + #list end
 
 	if prof then prof.start(P_CLOSEST) end
@@ -364,7 +316,7 @@ local function pick_target(vault, surface, pos)
 
 	if closest then
 		if closest.valid and closest.is_military_target then
-			local key = closest.unit_number
+			local key = closest.unit_number ---@cast key -nil
 			if claim_accepted(vault, key) then
 				if C then C.pick_close.n = C.pick_close.n + 1 end
 				return closest, key
@@ -406,7 +358,7 @@ local function pick_target(vault, surface, pos)
 			list[n] = nil
 			n = n - 1
 		else
-			local key = t.unit_number
+			local key = t.unit_number ---@cast key -nil
 			if claim_accepted(vault, key) then
 				local p = t.position
 				local dx, dy = p.x - pos.x, p.y - pos.y

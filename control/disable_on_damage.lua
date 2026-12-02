@@ -18,8 +18,10 @@
 --   builds will be left damaged, but afaik can be left disabled_by_script, which would be bad
 
 local const = require("const")
-local movement = require("control.bot_movement")
 local dmg = {}
+
+---@type fun(id:unit_number)
+dmg.invalidate_target_lists = nil -- HACK: actually in vault
 
 local RESTORED_HP = 2.0/3 -- 2/3 is where HP bar becomes green
 dmg.STATUS_LABEL = "damaged by drones" -- custom_status label, tells our disabled buildings apart (reset() checks it too)
@@ -68,7 +70,7 @@ function dmg.building_fully_damaged(id, e, force)
 		}
 		
 		poll[id] = { entity = e, icon = status_icon }
-		movement.invalidate_target_lists(id) -- target lists exclude buildings in poll_repaired
+		dmg.invalidate_target_lists(id) -- target lists exclude buildings in poll_repaired
 	end
 end
 -- repairing makes building a valid target again
@@ -115,7 +117,7 @@ function dmg.restore_building(id, e, data, is_military_target)
 
 	if storage.poll_repaired then -- nil if reset() runs before any init()
 		if storage.poll_repaired[id] then
-			movement.invalidate_target_lists(id) -- enabled again, back into the target lists
+			dmg.invalidate_target_lists(id) -- enabled again, back into the target lists
 		end
 		storage.poll_repaired[id] = nil
 	end
