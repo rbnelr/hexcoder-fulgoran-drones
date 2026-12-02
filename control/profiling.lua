@@ -245,11 +245,24 @@ function profiling.reset()
 	reset_tick = game.tick
 end
 
-commands.add_command("vaults-profile", "[reset]\nwrite the function timings to script-output/vaults-profile.txt, reset: clear them (needs const.PROFILE)", function(command)
+-- set by control/tests.lua (debug only): runs the wave test in profile mode
+---@type fun(player: LuaPlayer, args: string[])?
+profiling.wave_command = nil
+
+commands.add_command("vaults-profile", "[reset | wave [all] [key=value...]]\nwrite the function timings to script-output/vaults-profile.txt, reset: clear them, wave: profile a wave test run (needs const.PROFILE)", function(command)
 	local player = command.player_index and game.get_player(command.player_index) or nil
-	if command.parameter == "reset" then
+	local args = {}
+	for arg in string.gmatch(command.parameter or "", "%S+") do table.insert(args, arg) end
+	if args[1] == "reset" then
 		profiling.reset()
 		dbg_print("profile timers reset", true, nil, player)
+	elseif args[1] == "wave" then
+		if not (player and profiling.wave_command) then
+			dbg_print("wave needs the debug setting (tests) and a player", true, nil, player)
+			return
+		end
+		table.remove(args, 1)
+		profiling.wave_command(player, args)
 	else
 		profiling.write_report(player)
 	end

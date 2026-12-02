@@ -49,12 +49,20 @@ function tests.run(player, name, args)
 		dbg_print("Unknown test '"..name.."', available: "..table.concat(names, ", "), true, nil, player)
 		return
 	end
+	tests.start(player, name, function() return fn(player, table.unpack(args)) end)
+end
+
+-- runs setup (a test function with its arguments bound) unless a test of that name is running, keeps its update active
+---@param player LuaPlayer
+---@param name string
+---@param setup fun(): TestUpdate?
+function tests.start(player, name, setup)
 	if active_tests[name] then
 		dbg_print("Test '"..name.."' is already running", true, nil, player)
 		return
 	end
 
-	local update = fn(player, table.unpack(args))
+	local update = setup()
 	if update then
 		active_tests[name] = update
 		if not registered then
@@ -277,6 +285,7 @@ end
 -- options (command, override the tags; lists comma separated):
 --  techs=<levels>    weapon research levels to test (see WAVE_DEFAULT_TECHS), default 2,4,7 for several sites, the tag/tech= for one, else research unchanged
 --  steps=<n>         ladder steps above each site's base threat (at its research level), default 0,1,2 (x1, x1.4, x2)
+--  sizes=<%>         fixed wave sizes instead of the steps, the same at every site (threat follows from the depth)
 --  threat=<percent>, depth=<percent> as in the tag, for all sites
 --  day=0 / night=0   drop the day / night pass, noon=1 adds a frozen noon pass
 --  repeats=<n>       repeat the whole grid
@@ -739,13 +748,43 @@ local function number_list(text)
 	return list
 end
 
+-- puts a site back into its start state: drones killed, buildings repaired, ammo, accumulators and steam full, wrecks removed,
+-- scrap restored to the depth (progression); returns set_depth's restore fraction, actual depth and ore depth
+---@param site WaveTestSite
+---@param depth number
+---@param wreck_names string[]
+---@return number restore, number actual_depth, number ore_depth
+local function prepare_site(site, depth, wreck_names)
+	local vault, surface = site.vault, site.entity.surface
+	vault:update_targets()
+	vault:end_wave(true, true) -- kill drones, repair and restore buildings
+	refill_ammo(site)
+	refill_power(site) -- accumulators full, steam tanks full of 500 degree steam
+	-- wrecks left from the previous run would be mined during the next baseline
+	if #wreck_names > 0 then
+		for _,w in pairs(surface.find_entities_filtered{position=site.pos, radius=const.VAULT_DEFENSE_RADIUS, type="resource", name=wreck_names}) do
+			w.destroy()
+		end
+	end
+	local restore, actual, ore_depth = set_depth(surface, vault, depth, site.restore_for_depth[depth])
+	site.restore_for_depth[depth] = restore
+	return restore, actual, ore_depth
+end
+
+local profiling = const.PROFILE and require("control.profiling") or nil
+local PROFILE_POLL = 60 -- ticks between checks for the end of a wave in profile mode
+local PROFILE_DEFAULTS = "techs=6 depth=60 sizes=100,300,1000 day=0" -- the same small, medium and big wave at every site, research level 7, night only
+
 -- one wave test over the given vaults in parallel: every run applies the same tech, time of day, size multiplier and depth offset to all sites
 -- (tech and time are shared by the force and surface), each site with its own base size and depth
+-- profile mode: same runs and site resets, but no event hooks, baseline or results, only a check for the end of each wave every PROFILE_POLL ticks;
+--  game speed profile.speed meanwhile (back to 1 at the end), profiler reset at the start and report written at the end
 ---@param player LuaPlayer
 ---@param entities LuaEntity[] -- vault ruins
 ---@param cmd table<string, string> -- command key=value options
+---@param profile {speed: number}?
 ---@return TestUpdate
-local function wave_test(player, entities, cmd)
+local function wave_test(player, entities, cmd, profile)
 	init()
 	local surface = entities[1].surface
 	local force = player.force --[[@as LuaForce]]
@@ -767,6 +806,7 @@ local function wave_test(player, entities, cmd)
 	elseif #sites > 1 then techs = WAVE_DEFAULT_TECHS
 	else techs = { false } end -- false: research unchanged
 	local steps = cmd.steps and number_list(cmd.steps) or WAVE_DEFAULT_STEPS
+	local sizes = cmd.sizes and number_list(cmd.sizes) -- replaces the steps: fixed wave sizes in %, same at every site
 	local passes = {}
 	if num("day", 1) == 1 then table.insert(passes, "day") end
 	if num("night", 1) == 1 then table.insert(passes, "night") end
@@ -781,8 +821,8 @@ local function wave_test(player, entities, cmd)
 	for r=1,repeats do
 		for _,tech in ipairs(techs) do
 			for _,pass in ipairs(passes) do
-				for _,step in ipairs(steps) do
-					table.insert(runs, { repeat_i=r, tech=tech, pass=pass, step=math.floor(step) })
+				for _,v in ipairs(sizes or steps) do
+					table.insert(runs, { repeat_i=r, tech=tech, pass=pass, step=sizes and 0 or math.floor(v), size=sizes and v / 100 or nil })
 				end
 			end
 		end
@@ -804,9 +844,9 @@ local function wave_test(player, entities, cmd)
 	end
 	local tech_names = {}
 	for _,t in ipairs(techs) do table.insert(tech_names, t and tostring(t) or "unchanged") end
-	print_and_log(string.format("Wave test: %d sites, %d runs (techs %s, steps +%s, %s) -> script-output/%s\n  %s",
-		#sites, #runs, table.concat(tech_names, ","), table.concat(steps, ","), table.concat(passes, "/"),
-		filename, table.concat(names, ", ")), player)
+	print_and_log(string.format("%s: %d sites, %d runs (techs %s, %s %s, %s) -> script-output/%s\n  %s",
+		profile and "Profile wave test" or "Wave test", #sites, #runs, table.concat(tech_names, ","), sizes and "sizes %" or "steps +", table.concat(sizes or steps, ","), table.concat(passes, "/"),
+		profile and "vaults-profile.txt" or filename, table.concat(names, ", ")), player)
 
 	-- entity -> site, for the event hooks (targets at wave start, drones by their owner vault)
 	local recording = false
@@ -921,7 +961,7 @@ local function wave_test(player, entities, cmd)
 		end
 	end
 
-	local saved_handlers = hook_events{
+	local saved_handlers = profile and {} or hook_events{
 		[defines.events.on_entity_damaged] = function(event)
 			if not recording then return end
 			local st = stat(event.entity)
@@ -989,22 +1029,11 @@ local function wave_test(player, entities, cmd)
 				local tech_steps = run.tech and math.floor(common.eval_curve(WAVE_TECH_STEPS, run.tech) + 0.5) or 0
 				local threat_step = site.base_step + tech_steps + run.step
 				local threat = ladder_threat(threat_step)
-				local vault = site.vault
-				vault:update_targets()
-				vault:end_wave(true, true) -- kill drones, repair and restore buildings
-				refill_ammo(site)
-				refill_power(site) -- accumulators full, steam tanks full of 500 degree steam
-				-- wrecks left from the previous run would be mined during the next baseline
-				if #wreck_names > 0 then
-					for _,w in pairs(surface.find_entities_filtered{position=site.pos, radius=R, type="resource", name=wreck_names}) do
-						w.destroy()
-					end
-				end
-				local restore, actual, ore_depth = set_depth(surface, vault, depth, site.restore_for_depth[depth])
-				site.restore_for_depth[depth] = restore
+				local restore, actual, ore_depth = prepare_site(site, depth, wreck_names)
 				-- size from the actual ore depth, wave counts use it (start_wave gets depth nil = the vault's real depth)
 				local threat_per_size = select(2, spawning.estimate_bot_counts(1, ore_depth))
-				local size = threat_per_size > 0 and threat / threat_per_size or 0
+				local size = run.size or threat_per_size > 0 and threat / threat_per_size or 0
+				if run.size then threat = threat_per_size * size end
 				site.r = { depth=depth, threat=threat, threat_step=threat_step, size=size, ore_restore=restore, actual_depth=actual, ore_depth=ore_depth, stats={} }
 				active = active + 1
 			end
@@ -1014,6 +1043,15 @@ local function wave_test(player, entities, cmd)
 
 	local function start_waves()
 		if run.pass == "day" then surface.daytime = surface.dawn end -- waves start when the night ends
+		wave_start = game.tick
+		if profile then
+			for _,site in ipairs(sites) do
+				if site.r then site.vault:start_wave(site.r.size, nil, site.fixed_tier, nil) end
+			end
+			print_and_log(string.format("  run %d/%d: %s tech %s %s", idx, #runs, run.pass, tostring(run.tech or "-"),
+				run.size and string.format("size %d%%", run.size * 100) or string.format("step +%d", run.step)), player)
+			return
+		end
 		entity_site = {}
 		for _,site in ipairs(sites) do
 			local r = site.r
@@ -1183,7 +1221,18 @@ local function wave_test(player, entities, cmd)
 		end
 		restore_research(force, saved_research)
 		surface.daytime, surface.freeze_daytime = orig_daytime, orig_freeze
-		print_and_log("Wave test done -> script-output/"..filename, player)
+		if profile and profiling then
+			game.speed = 1
+			profiling.write_report(player)
+		else
+			print_and_log("Wave test done -> script-output/"..filename, player)
+		end
+	end
+
+	local next_poll = 0
+	if profile and profiling then
+		profiling.reset()
+		game.speed = profile.speed
 	end
 
 	return function()
@@ -1201,7 +1250,13 @@ local function wave_test(player, entities, cmd)
 			end
 			phase, phase_end = "wait", tick + WAVE_RESET_WAIT
 		elseif phase == "wait" then
-			if tick >= phase_end then
+			if tick >= phase_end and profile then
+				for _,site in ipairs(sites) do
+					if site.r then refill_ammo(site) end -- again after the inserters filled the turrets
+				end
+				start_waves()
+				phase = "wave"
+			elseif tick >= phase_end then
 				for _,site in ipairs(sites) do
 					local r = site.r
 					if r then
@@ -1226,15 +1281,21 @@ local function wave_test(player, entities, cmd)
 				phase = "wave"
 			end
 		elseif phase == "wave" then
+			if profile then
+				if tick < next_poll then return false end
+				next_poll = tick + PROFILE_POLL
+			end
 			local running = false
 			for _,site in ipairs(sites) do
 				local r = site.r
 				if r and not r.done then
-					read_outputs(site, r.wave_items)
-					sample_power(site, r.wave_power)
-					poll_wave(site)
+					if not profile then
+						read_outputs(site, r.wave_items)
+						sample_power(site, r.wave_power)
+						poll_wave(site)
+					end
 					if not site.entity.valid or not site.vault:bots_active() or tick - wave_start >= WAVE_TIMEOUT then
-						if site.entity.valid then finish_site(site) else r.done = true end
+						if site.entity.valid and not profile then finish_site(site) else r.done = true end
 					else
 						running = true
 					end
@@ -1253,20 +1314,10 @@ local function wave_test(player, entities, cmd)
 	end
 end
 
--- /vaults-test wave (key=value...): the hovered vault
--- /vaults-test wave all (key=value...): every vault with a "test" map tag on fulgora, all in parallel, all runs into one file
-function test_funcs.wave(player, first, ...)
-	local cmd = {} ---@type table<string, string>
-	parse_key_values(table.concat({ first ~= "all" and first or "", ... }, " "), cmd)
-	if first ~= "all" then
-		local sel = player.selected
-		if not (sel and sel.valid and sel.name == const.VAULT_NAME) then
-			dbg_print("Hover a vault ruin to run the wave test (or /vaults-test wave all)", true, nil, player)
-			return
-		end
-		return wave_test(player, { sel }, cmd)
-	end
-
+-- vaults with a "test" map tag in their radius on fulgora, nearest vault per tag, each vault once (nil after printing why)
+---@param player LuaPlayer
+---@return LuaEntity[]?
+local function find_tagged_vaults(player)
 	local surface = game.get_surface("fulgora")
 	if surface == nil then
 		dbg_print("Fulgora does not exist yet", true, nil, player)
@@ -1293,7 +1344,42 @@ function test_funcs.wave(player, first, ...)
 		dbg_print("No vault ruin with a \"test ...\" map tag in its radius on fulgora", true, nil, player)
 		return
 	end
-	return wave_test(player, vaults, cmd)
+	return vaults
+end
+
+-- the hovered vault, or with "all" first every vault with a "test" map tag on fulgora (all in parallel, all runs into one file)
+---@param player LuaPlayer
+---@param args any[] -- "all" (optional), then key=value options
+---@param profile {speed: number}?
+---@return TestUpdate?
+local function wave_command(player, args, profile)
+	local all = args[1] == "all"
+	local cmd = {} ---@type table<string, string>
+	if profile then parse_key_values(PROFILE_DEFAULTS, cmd) end
+	parse_key_values(table.concat(args, " ", all and 2 or 1), cmd)
+	if profile then profile.speed = tonumber(cmd.speed) or profile.speed end
+	if not all then
+		local sel = player.selected
+		if not (sel and sel.valid and sel.name == const.VAULT_NAME) then
+			dbg_print("Hover a vault ruin (or add \"all\" for every vault with a test map tag)", true, nil, player)
+			return
+		end
+		return wave_test(player, { sel }, cmd, profile)
+	end
+	local vaults = find_tagged_vaults(player)
+	if vaults then return wave_test(player, vaults, cmd, profile) end
+end
+
+-- /vaults-test wave (all) (key=value...)
+function test_funcs.wave(player, ...)
+	return wave_command(player, { ... })
+end
+
+-- /vaults-profile wave (all) (key=value...): the same runs and site resets in profile mode (see wave_test), options as for the wave test plus speed=<x>
+if profiling then
+	profiling.wave_command = function(player, args)
+		tests.start(player, "profile-wave", function() return wave_command(player, args, { speed=4 }) end)
+	end
 end
 
 --#endregion
