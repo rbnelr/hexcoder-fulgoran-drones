@@ -7,6 +7,7 @@ local dmg = require("control.disable_on_damage")
 local ore = require("control.ore_tracking")
 local original_mapgen = require("control.original_mapgen")
 local dead_bots = require("control.dead_bots")
+local movement = require("control.bot_movement")
 
 ---@class obj_id : integer -- register_on_object_destroyed-based id
 
@@ -195,6 +196,7 @@ end
 
 script.register_metatable("Vault", Vault)
 script.register_metatable("OreTracker", ore.OreTracker)
+script.register_metatable("BotMovement", movement.BotMovement)
 
 -- ctrl+alt+click when loading to trigger on_configuration_changed without version change, but mod_changes will be empty!
 local DO_DEV_RESET = true

@@ -359,8 +359,7 @@ function spawning.on_trigger_created_entity(event, register_new_bot)
 	if bot.type == "combat-robot" and source and source.valid and source.name == const.VAULT_NAME then
 		init()
 		
-		-- Drift before movement update kicks in?
-		--bot.combat_robot_owner = source -- source is vault entity
+		-- bot apparently gets combat_robot_owner = vault by default, because I set its source to it
 		
 		local vault = get_vault(source)
 		

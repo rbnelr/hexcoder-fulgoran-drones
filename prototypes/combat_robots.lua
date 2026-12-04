@@ -534,11 +534,11 @@ local function balance_hostile_bots()
 		
 		follows_player = true, -- was true
 		speed = 0.01, -- was 0.01
-		max_speed = 0.26, -- was <max>
-		friction = 0.02, -- was 0.01
+		max_speed = 0.28, -- was <max>
+		friction = 0.015, -- was 0.01
 		
 		separation_range = 1, -- was 1
-		range_from_player = 4, -- was 6
+		range_from_player = 5, -- was 6
 		max_separation_force = 0.01*0.75, -- was 0.01
 		separation_force_factor = 0.01*0.5, -- was 0.01
 		
@@ -582,7 +582,7 @@ local function balance_hostile_bots()
 		friction = 0.12, -- was 0.01
 		
 		separation_range = 1,
-		range_from_player = 1, -- was 0
+		range_from_player = 3, -- was 0
 		max_separation_force = 0.01*0.3, -- was 0
 		separation_force_factor = 0.01*0.15, -- was 0
 		
@@ -621,7 +621,7 @@ local function balance_hostile_bots()
 		friction = 0.04, -- was 0.01
 		
 		separation_range = 1.5, -- was 1.5
-		range_from_player = 3, -- was 6
+		range_from_player = 2, -- was 6
 		max_separation_force = 0.01*0.25, -- was 0.01
 		separation_force_factor = 0.01*0.15, -- was 0.01
 		
