@@ -114,7 +114,6 @@ local RETURN_UPDATE_PERIOD = 6 -- in ticks
 local cur_tick = 0 -- tick of the running BotMovement:update
 
 ---@class BotMovement
----@field shaft_center MapPosition -- vault shaft center (returning bots descend there), set with the waypoints
 local BotMovement = {}
 BotMovement.__index = BotMovement
 
@@ -496,7 +495,7 @@ local function update_returning(self, vault)
 		return
 	end
 
-	local vault_center = self.shaft_center
+	local vault_center = vault.shaft_center
 	local expiry = list.expiry ---@cast expiry -nil
 
 	local budget = list.update_budget + count / RETURN_UPDATE_PERIOD
@@ -784,7 +783,6 @@ function BotMovement:create_waypoints(vault_entity)
 	
 	local surface = vault_entity.surface
 	local vault_pos = vault_entity.position
-	self.shaft_center = { x = const.VAULT_SHAFT_CENTER.x + vault_pos.x, y = const.VAULT_SHAFT_CENTER.y + vault_pos.y }
 	
 	local center_count = 2
 	local inner_count = 14

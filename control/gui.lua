@@ -336,9 +336,9 @@ local function count_alive(vault)
 	vault.bot_movement:for_each_bot(function(bot)
 		if bot.valid then count = count + 1 end
 	end)
-	for _,proj in pairs(vault.emerging_projectiles) do
-		if proj.valid then count = count + 1 end
-	end
+	--for _,proj in pairs(vault.emerging_projectiles) do
+	--	if proj.valid then count = count + 1 end
+	--end
 	return count
 	--return count + table_size(vault.emerging_queued) -- queued spawns too
 end

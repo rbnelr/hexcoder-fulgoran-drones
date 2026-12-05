@@ -28,11 +28,13 @@ local movement = require("control.bot_movement")
 -- TODO: track sorted into buckets by tick or sort list?
 -- Bots that are spawning or already active (wave may overlap, mixed from all waves)
 ---@field emerging_queued Emerging[] -- queued spawns (sorted in reverse order)
----@field emerging_projectiles table<integer, LuaEntity> -- emerging bots (projectiles that appear like bots that rise out of the vault)
+-----@field emerging_projectiles table<integer, LuaEntity> -- emerging bots (projectiles that appear like bots that rise out of the vault)
+---@field emerging_projectiles_last_until MapTick
 --- active bots are in bot_movement's lists (BotMovement:for_each_bot)
 --- descending bots (projectiles) are currently not tracked and wave counts as inactive if only descending bots remain
 ---
 ---@field bot_movement BotMovement -- active bots, claims and waypoints
+---@field shaft_center MapPosition -- world position of the shaft center (const.VAULT_SHAFT_CENTER), drones emerge and descend there
 
 ---@class (exact) WaveInfo
 ---@field start_tick MapTick
@@ -92,7 +94,8 @@ function get_or_init_vault(entity, source_event)
 		--targets={}, targets_remaining={}, mining_drills={}, -- handled by update_targets()
 		
 		emerging_queued={},
-		emerging_projectiles={},
+		--emerging_projectiles={},
+		emerging_projectiles_last_until = 0,
 
 		bot_movement=movement.BotMovement.new(),
 	}, Vault)
@@ -115,7 +118,8 @@ function get_or_init_vault(entity, source_event)
 			true, -- raise_teleported
 			false) -- snap_to_grid
 	end
-	
+	vault.shaft_center = { x = const.VAULT_SHAFT_CENTER.x + pos.x, y = const.VAULT_SHAFT_CENTER.y + pos.y }
+
 	vault:update_targets() -- make sure to fix buildings
 	
 	-- scanned right away (depth for all vaults)
@@ -138,8 +142,8 @@ function Vault:on_destroyed()
 	--self:end_wave() -- deletes waypoints too
 	
 	self.bot_movement:delete_waypoints()
-	
-	self:update_alert()
+
+	self:update_alert(game.tick)
 
 	if self.entity and self.entity.valid then
 		self.entity.destroy()
@@ -157,10 +161,16 @@ function Vault:on_destroyed()
 	storage.active_vaults[self.id] = nil
 end
 
+---@param cur_tick MapTick
 ---@return boolean
-function Vault:bots_active()
+function Vault:bots_active(cur_tick)
 	-- ignoring decending projectiles for now
-	return self.entity.valid and (self.bot_movement:bots_active() or next(self.emerging_queued) or next(self.emerging_projectiles)) and true or false
+	return self.entity.valid and (
+		cur_tick < self.emerging_projectiles_last_until or
+		--next(self.emerging_projectiles) or
+		next(self.emerging_queued) or
+		self.bot_movement:bots_active()
+	) and true or false
 end
 -- offially start wave and spawn it with given parameters
 -- either called automatically by update_waves or forced by console command
@@ -192,7 +202,8 @@ function Vault:start_wave(size, freq, bot_quality_tier, depth)
 	-- mining rate is measured since the last wave start, scans if needed (not again this tick)
 	local e = self.entity
 	self.scrap_tracker:reset_mined(e.surface, e.position, const.VAULT_DEFENSE_RADIUS, self:has_drills())
-	self.wave_timer_start = game.tick
+	local cur_tick = game.tick
+	self.wave_timer_start = cur_tick
 
 	-- every wave gets new random variation for time and size
 	self.cur_rnd = nil
@@ -200,6 +211,8 @@ function Vault:start_wave(size, freq, bot_quality_tier, depth)
 
 	-- create new waypoints every attack, ends up more random (and previously handled radius changes)
 	self.bot_movement:create_waypoints(self.entity)
+	local pos = e.position -- in case the vault was teleported
+	self.shaft_center = { x = const.VAULT_SHAFT_CENTER.x + pos.x, y = const.VAULT_SHAFT_CENTER.y + pos.y }
 
 	local new_wave = spawning.spawn_wave_bots(self, size, freq, bot_quality_tier, depth)
 	
@@ -209,7 +222,7 @@ function Vault:start_wave(size, freq, bot_quality_tier, depth)
 	-- make vault active for bot updating
 	storage.active_vaults[self.id] = self
 	
-	self:update_alert() -- needs self.active_wave
+	self:update_alert(cur_tick) -- needs self.active_wave
 	
 	return new_wave
 end
@@ -248,8 +261,10 @@ end
 ---@param kill_bots boolean?
 ---@param repair_buildings boolean? -- heal all targets in radius to full HP and enable the ones drones disabled (for testing)
 function Vault:end_wave(kill_bots, repair_buildings)
+	local cur_tick = game.tick
+	
 	if self.active_wave then
-		self.active_wave.end_tick = game.tick
+		self.active_wave.end_tick = cur_tick
 		
 		-- rnd reset in start_wave
 	
@@ -262,7 +277,7 @@ function Vault:end_wave(kill_bots, repair_buildings)
 	if kill_bots then
 		spawning.kill_emerging_bots(self)
 		self.bot_movement:kill_all_bots(false)
-		assert(not self:bots_active())
+		assert(not self:bots_active(cur_tick))
 	end
 	
 	if repair_buildings then
@@ -274,7 +289,7 @@ function Vault:end_wave(kill_bots, repair_buildings)
 		end
 	end
 
-	if not self:bots_active() then
+	if not self:bots_active(cur_tick) then
 		-- reduce entity count, waypoints only while wave active
 		self.bot_movement:delete_waypoints()
 
@@ -285,7 +300,7 @@ function Vault:end_wave(kill_bots, repair_buildings)
 		storage.active_vaults[self.id] = nil
 	end
 	
-	self:update_alert()
+	self:update_alert(cur_tick)
 end
 
 -- OreTracker:find_current_mining_rate_and_depth with this vault's position, radius and drills (scans if needed)
@@ -298,8 +313,9 @@ end
 
 -- do alerts not stay until deleted?
 -- if so need to refresh via this
-function Vault:update_alert()
-	local bots_active = self:bots_active()
+---@param cur_tick MapTick
+function Vault:update_alert(cur_tick)
+	local bots_active = self:bots_active(cur_tick)
 	
 	local force = game.forces["player"]
 	--local radar_visible = force.is_chunk_visible(self.entity.surface, { self.entity.position.x / 32, self.entity.position.y / 32 })

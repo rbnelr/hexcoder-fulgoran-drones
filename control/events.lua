@@ -205,11 +205,11 @@ local function on_tick(event)
 	local update_alerts = cur_tick % 30 == 0
 	
 	for id,vault in pairs(storage.active_vaults) do
-		if vault:bots_active() then
+		if vault:bots_active(cur_tick) then
 			if update_alerts then
-				vault:update_alert()
+				vault:update_alert(cur_tick)
 			end
-			spawning.update_emerging(vault)
+			spawning.update_emerging(vault, cur_tick)
 			
 			vault.bot_movement:update(vault, cur_tick)
 		else

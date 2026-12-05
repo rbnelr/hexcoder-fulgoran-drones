@@ -7,6 +7,13 @@ local round = myutil.round
 -- functions take the vault instead of being Vault methods, so this file doesn't require control.vault (vault.lua requires it)
 local spawning = {}
 
+-- const.PROFILE only: sections inside update_emerging
+local prof = const.PROFILE and require("control.profiling") or nil
+local P_SPAWN   = prof and prof.section("spawning.update_emerging: spawn projectiles") --[[@as ProfileEntry]]
+local P_SCAN    = prof and prof.section("spawning.update_emerging: valid scan") --[[@as ProfileEntry]]
+local C_SPAWNED = prof and prof.counter("spawning.update_emerging: projectiles spawned") --[[@as ProfileCounter]]
+local C_SCANNED = prof and prof.counter("spawning.update_emerging: projectiles scanned") --[[@as ProfileCounter]]
+
 --#region wave spawn logic (wave size, frequency and depth-scaled bot counts and spawn timings)
 
 local function spawn_position()
@@ -222,13 +229,29 @@ end
 function spawning.kill_emerging_bots(vault)
 	vault.emerging_queued = {}
 
-	for idx,e in pairs(vault.emerging_projectiles) do
-		if e.valid then
-			-- don't drop loot?
-			e.destroy() -- would .die work?
-		end
+	--for idx,e in pairs(vault.emerging_projectiles) do
+	--	if e.valid then
+	--		-- don't drop loot?
+	--		e.destroy() -- would .die work?
+	--	end
+	--end
+	--vault.emerging_projectiles = {}
+
+	-- emerging_projectiles was optimized away: kill_emerging_bots is a special case that is not called in regular gameplay
+	-- so instead find projectiles around the shaft (only on kill, not in regular gameplay)
+	-- they start on the bottom edge (update_emerging) and fly at most max_range (10) upwards, x stays inside the shaft
+	-- (LuaEntity has no projectile source to tell vaults apart, but shafts are far enough apart)
+	local c = vault.shaft_center
+	local r = const.VAULT_SHAFT_RADIUS
+	local names = {}
+	for _,name in pairs(const.EMERGE_PROJECTILES) do table.insert(names, name) end
+	for _,e in pairs(vault.entity.surface.find_entities_filtered{
+		area = {{c.x - r, c.y - 10}, {c.x + r, c.y + r * const.VAULT_SHAFT_ELLIPSE_K + const.BOT_FLOAT_HEIGHT + 0.5}},
+		name = names,
+	}) do
+		e.destroy()
 	end
-	vault.emerging_projectiles = {}
+	vault.emerging_projectiles_last_until = 0
 end
 
 -- project x onto bottom of ellipse, where bot (projectile) can spawn hidden behind the vault's front wall (drawn by the vault itself, prototypes/vault_ruin.lua)
@@ -243,7 +266,8 @@ end
 -- once the projectile hits the spot it ws aiming at, it spawns the real bot
 -- TODO: projectile and or particles and bots have actual z axis, do we need to fake z via y here?
 ---@param vault Vault
-function spawning.update_emerging(vault)
+---@param cur_tick MapTick
+function spawning.update_emerging(vault, cur_tick)
 	--myutil.draw_ellipse(vault.entity, vault.entity.surface,
 	--	const.VAULT_SHAFT_CENTER, {x=const.VAULT_SHAFT_RADIUS, y=const.VAULT_SHAFT_RADIUS*const.VAULT_SHAFT_ELLIPSE_K},
 	--	{1,1,0, 0.3})
@@ -251,11 +275,13 @@ function spawning.update_emerging(vault)
 	-- emerging_queued is sorted latest to earliest, pop off end to keep array valid (allow later table.insert and table.sort)
 	local queued = vault.emerging_queued
 	local count = #queued
-	local cur_tick = game.tick
 	
 	if count > 0 and cur_tick >= queued[count].tick then
-		local center = { x = const.VAULT_SHAFT_CENTER.x + vault.entity.position.x,
-		                 y = const.VAULT_SHAFT_CENTER.y + vault.entity.position.y }
+		if prof then prof.start(P_SPAWN) end
+		local center = vault.shaft_center
+		local entity = vault.entity
+		local surface = entity.surface
+		--local projectiles = vault.emerging_projectiles
 		repeat
 			local emerging = queued[count]
 			
@@ -279,43 +305,53 @@ function spawning.update_emerging(vault)
 			local ty = center.y + emerging.final_pos.y
 			local tx = x0
 			local max_dist = 10
+			local top_speed = const.EMERGE_TOP_SPEEDS[emerging.name] / 60
+			local max_time = max_dist / top_speed
 			
-			local projectile = vault.entity.surface.create_entity{
+			local projectile = surface.create_entity{
 				name=const.EMERGE_PROJECTILES[emerging.name],
 				position = {x=x0, y=y0}, target = {x=tx, y=ty}, snap_to_grid = false,
 				force=const.DRONE_FORCE,
-				source = vault.entity, -- track which vault this came from
+				source = entity, -- track which vault this came from
 				preserve_ghosts_and_corpses = true, -- ??
 				quality = emerging.quality, -- projectile can take quality
 				
-				speed = const.EMERGE_TOP_SPEEDS[emerging.name]/60, -- speed up to EMERGE_TOP_SPEEDS (hopefully with turn speed increasing so that most of the turning is at the end)
+				speed = top_speed, -- speed up to EMERGE_TOP_SPEEDS (hopefully with turn speed increasing so that most of the turning is at the end)
 				max_range = max_dist, -- avoid circling forever if made to turn
 			} ---@cast projectile - nil
 			--projectile.speed = 0
 			projectile.orientation = 0
-
+			
+			local last_until = cur_tick + max_time
+			vault.emerging_projectiles_last_until = math.max(vault.emerging_projectiles_last_until, last_until)
+			
 			-- projectiles have no unit_number!
 			--local proj_id = script.register_on_object_destroyed(projectile)
 			--vault.emerging_projectiles[proj_id] = projectile
-			table.insert(vault.emerging_projectiles, projectile)
-			
+			--table.insert(projectiles, projectile)
+			if prof then C_SPAWNED.n = C_SPAWNED.n + 1 end
+
 			queued[count] = nil
-			
+
 			count = count - 1
 		until count <= 0 or cur_tick < queued[count].tick
+		if prof then prof.stop(P_SPAWN) end
 	end
 	
 	
 	-- TODO: optimize this, don't run it every tick, either just clear in on_trigger_created_entity, or that + a fallback run occasionally?
 	--- can't actually do this in on_trigger_created_entity, without also getting id via register_on_object_destroyed?
 	-- clear them here instead of in on_trigger_created_entity to handle deleted before it finishes?
-	if (cur_tick % 10) == 0 then -- makes bots_active() wrong for a few ticks
-		for idx,entity in pairs(vault.emerging_projectiles) do
-			if not entity.valid then
-				vault.emerging_projectiles[idx] = nil
-			end
-		end
-	end
+	--if (cur_tick % 10) == 0 then -- makes bots_active() wrong for a few ticks
+	--	if prof then prof.start(P_SCAN) end
+	--	for idx,entity in pairs(vault.emerging_projectiles) do
+	--		if prof then C_SCANNED.n = C_SCANNED.n + 1 end
+	--		if not entity.valid then
+	--			vault.emerging_projectiles[idx] = nil
+	--		end
+	--	end
+	--	if prof then prof.stop(P_SCAN) end
+	--end
 end
 
 -- reverse of emerging: destroy bot and spawn descend projectile, finishing hidden behind the vault's front wall
@@ -324,8 +360,7 @@ end
 ---@param vault Vault
 ---@param bot LuaEntity
 function spawning.descend_bot(vault, bot)
-	local center = { x = const.VAULT_SHAFT_CENTER.x + vault.entity.position.x,
-	                 y = const.VAULT_SHAFT_CENTER.y + vault.entity.position.y }
+	local center = vault.shaft_center
 	local pos = bot.position
 	local name = const.DESCEND_PROJECTILES[bot.name]
 

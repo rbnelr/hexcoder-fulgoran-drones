@@ -1298,7 +1298,7 @@ local function wave_test(player, entities, cmd, profile)
 						sample_power(site, r.wave_power)
 						poll_wave(site)
 					end
-					if not site.entity.valid or not site.vault:bots_active() or tick - wave_start >= WAVE_TIMEOUT then
+					if not site.entity.valid or not site.vault:bots_active(tick) or tick - wave_start >= WAVE_TIMEOUT then
 						if site.entity.valid and not profile then finish_site(site) else r.done = true end
 					else
 						running = true
