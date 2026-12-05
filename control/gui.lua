@@ -22,11 +22,14 @@ local VIS_RADIUS_TINT_FILL = {VIS_RADIUS_TINT[1]*0.1,VIS_RADIUS_TINT[2]*0.1,VIS_
 -- Show vault radius on hover
 ---@param player LuaPlayer
 function gui.update_viz(player)
-	
-	script.register_on_object_destroyed(player)
-	
+	local selected = player.selected
+	local is_vault = selected and selected.name == const.VAULT_NAME
+
 	---@type LuaRenderObject[]?
 	local draws = storage.render_objs[player.index]
+	if draws and is_vault and draws[1].valid and draws[1].target.entity == selected then
+		return -- already drawn for this vault
+	end
 	if draws then -- remove previous rendering
 		for _,d in pairs(draws) do
 			d.destroy()
@@ -34,10 +37,10 @@ function gui.update_viz(player)
 		draws = nil
 	end
 	
-	local selected = player.selected
-	if selected and selected.name == const.VAULT_NAME then
+	if is_vault then ---@cast selected -nil
+		script.register_on_object_destroyed(player) -- cleans up render_objs and vault_windows when the player is removed
 		draws = {}
-		
+
 		local surf = selected.surface
 		local r = const.VAULT_DEFENSE_RADIUS
 		local pl = {player}
@@ -85,9 +88,9 @@ local PART_FRAME_STYLE = "inside_shallow_frame" -- lighter than the dark subhead
 -- hover preview in gui.left, the cursor passes through it
 -- pinned: left click on a vault toggles it, also in gui.left (stays at the side, above a hover preview of another vault)
 -- both are built once with all elements (all qualities, mark pools), updates only set captions, styles and visible
--- state in the window tags (no storage): vault id, layout version
+-- gauge marks (quality badges, ruler ticks) get their position on open, updates only move the cursors and tier labels
+-- storage.vault_windows: window, refs (named elements from add_to) and vault id per player and kind
 local WINDOW_NAME = "hexcoder_fulgoran_drones_vault"
-local WINDOW_VERSION = 2 -- in the tags, windows of another layout (saved) are recreated
 local PINNED_NAME = WINDOW_NAME.."_pinned"
 local PINNED_CLOSE_NAME = PINNED_NAME.."_close"
 
@@ -102,6 +105,8 @@ local ALIVE_DIGIT_SIZE = {26, 40} -- slot w, h with the custom font (prototypes/
 local ALIVE_DIGIT_SIZE_FALLBACK = {18, 28}
 local ALIVE_SLOT_STYLE = "deep_frame_in_shallow_frame" -- dark digit slots on the lighter part frame, was inside_shallow_frame (looked like buttons)
 local ALIVE_DIGIT_SPACING = 2
+local ALIVE_NAMES = {} -- digit label names
+for i=1,ALIVE_DIGITS do ALIVE_NAMES[i] = "alive_d"..i end
 local ALIVE_COLOR = {1, 0.35, 0.2}
 local ALIVE_COLOR_DIM = {0.3, 0.3, 0.3}
 
@@ -120,6 +125,7 @@ local GAUGE_BOT = "defender" -- stands for all drones on the badges, the most co
 local GAUGE_TICK_HEIGHT = 4
 local GAUGE_TICK_HEIGHT_10M = 8
 local GAUGE_MAX_TICKS = 100 -- pool, more millions are not shown
+local GAUGE_TICK_LABEL_MARGIN = 40 -- px around the drone tier label in which updates show/hide ticks (the label moves with depth)
 -- depth cursor: arrows above and below the bar with the tier next to them
 -- hint arrows are 16x12 at scale 0.5, TODO: own graphic?
 local GAUGE_CURSOR_W = 10 -- was 12x9
@@ -258,9 +264,8 @@ local function get_window_defs()
 	cursor(tick_marks, "bot", "utility/hint_arrow_up", TICK_ROW_H, false)
 
 	-- all frames horizontally stretchable, so both parts have the window width
-	-- named path top > threats > content > digits, the fast update finds the digits through it
 	local body = {
-		GUI{type="flow", name="top", direction="horizontal", style={horizontal_spacing=PART_SPACING, horizontally_stretchable=true}}:add{
+		GUI{type="flow", direction="horizontal", style={horizontal_spacing=PART_SPACING, horizontally_stretchable=true}}:add{
 			GUI{type="frame", direction="vertical", style={base=PART_FRAME_STYLE, horizontally_stretchable=true}}:add{
 				subheader(),
 				GUI{type="flow", direction="horizontal", style={horizontal_spacing=COLUMN_SPACING, top_margin=-SUBHEADER_HEIGHT + SUBHEADER_PAD,
@@ -273,11 +278,11 @@ local function get_window_defs()
 				},
 			},
 			-- drones currently out, all waves mixed
-			GUI{type="frame", name="threats", direction="vertical", style={base=PART_FRAME_STYLE, width=ALIVE_WIDTH, vertically_stretchable=true}}:add{
+			GUI{type="frame", direction="vertical", style={base=PART_FRAME_STYLE, width=ALIVE_WIDTH, vertically_stretchable=true}}:add{
 				subheader{GUI{type="label", caption=L("threats"), style="subheader_caption_label"}},
-				GUI{type="flow", name="content", direction="vertical", style={horizontally_stretchable=true, vertically_stretchable=true,
+				GUI{type="flow", direction="vertical", style={horizontally_stretchable=true, vertically_stretchable=true,
 					horizontal_align="center", vertical_align="center", vertical_spacing=4}}:add{
-					GUI{type="flow", name="digits", direction="horizontal", style={horizontal_spacing=ALIVE_DIGIT_SPACING}}:add(digits),
+					GUI{type="flow", direction="horizontal", style={horizontal_spacing=ALIVE_DIGIT_SPACING}}:add(digits),
 				},
 			},
 		},
@@ -345,15 +350,15 @@ end
 
 -- threat counter, every GUI_FAST_UPDATE_PERIOD ticks
 ---@param vault Vault
----@param window LuaGuiElement
-local function update_threats(vault, window)
+---@param refs GuiRefs
+local function update_threats(vault, refs)
 	local count = count_alive(vault)
 	local str = string.format("%0"..ALIVE_DIGITS.."d", math.min(count, 10^ALIVE_DIGITS - 1))
 	local leading = true
-	for i,slot in ipairs(window.top.threats.content.digits.children) do
+	for i=1,ALIVE_DIGITS do
 		local c = str:sub(i, i)
 		leading = leading and c == "0" and (i < ALIVE_DIGITS or count == 0) -- 000 all grey
-		local label = slot["alive_d"..i]
+		local label = refs[ALIVE_NAMES[i]]
 		label.caption = c
 		label.style.font_color = leading and ALIVE_COLOR_DIM or ALIVE_COLOR
 	end
@@ -412,11 +417,28 @@ local function place_tier(label, x, tier)
 	return center - GAUGE_TIER_W/2, center + GAUGE_TIER_W/2
 end
 
+-- quality badges and ruler ticks, on open (they only move with settings or ore restore, which reopen the windows)
 ---@param vault Vault
----@param window LuaGuiElement
-local function update_content(vault, window)
-	local refs = gui_util.get_refs(window)
+---@param refs GuiRefs
+local function place_marks(vault, refs)
+	-- icon with quality badge where each quality becomes the base quality (tier = level-1), up to the max quality setting
+	-- a fractional max (2.5) only reaches part of the next quality at the end, not shown
+	for i=1,#QUALITIES do
+		local ds, db = tier_depth(i-1, common.MAX_SCRAP_QUALITY), tier_depth(i-1, common.MAX_BOT_QUALITY)
+		place(refs["scrap_q"..i], ds and ds * GAUGE_WIDTH, GAUGE_BADGE)
+		place(refs["bot_q"..i], db and db * GAUGE_WIDTH, GAUGE_BADGE)
+	end
+	-- ticks in drainable units like depth (not the finite total shown in the header)
+	local drainable = vault.scrap_tracker.drainable
+	for n=1,GAUGE_MAX_TICKS do
+		local tx = drainable > 0 and n * 1000000 / drainable * GAUGE_WIDTH or math.huge
+		place(refs["tick"..n], tx <= GAUGE_WIDTH and tx or nil, 1)
+	end
+end
 
+---@param vault Vault
+---@param refs GuiRefs
+local function update_content(vault, refs)
 	-- scans if needed
 	-- represent per vault evolution as "depth mined" in approx 0-100 meters (really just %)
 	local mining_rate, depth = vault:find_current_mining_rate_and_depth()
@@ -467,25 +489,21 @@ local function update_content(vault, window)
 	-- depth gauge
 	refs.depth_bar.value = depth
 	local x = depth * GAUGE_WIDTH
-	-- icon with quality badge where each quality becomes the base quality (tier = level-1), up to the max quality setting
-	-- a fractional max (2.5) only reaches part of the next quality at the end, not shown
-	for i=1,#QUALITIES do
-		local ds, db = tier_depth(i-1, common.MAX_SCRAP_QUALITY), tier_depth(i-1, common.MAX_BOT_QUALITY)
-		place(refs["scrap_q"..i], ds and ds * GAUGE_WIDTH, GAUGE_BADGE)
-		place(refs["bot_q"..i], db and db * GAUGE_WIDTH, GAUGE_BADGE)
-	end
 	place(refs.scrap_cursor, x, GAUGE_CURSOR_W)
 	place(refs.bot_cursor, x, GAUGE_CURSOR_W)
 	place_tier(refs.scrap_tier, x, depth_scaling.scrap_tier(depth))
 	local label_left, label_right = place_tier(refs.bot_tier, x, depth_scaling.bot_tier(depth))
-	-- ticks in drainable units like depth (not the finite total above), none under the drone tier label
+	-- no ticks under the drone tier label: only the ticks around it change (placed in place_marks)
 	local drainable = scrap.drainable
-	for n=1,GAUGE_MAX_TICKS do
-		local tx = drainable > 0 and n * 1000000 / drainable * GAUGE_WIDTH or math.huge
-		place(refs["tick"..n], tx <= GAUGE_WIDTH and (tx < label_left - 1 or tx > label_right + 1) and tx or nil, 1)
+	if drainable > 0 then
+		local tick_w = 1000000 / drainable * GAUGE_WIDTH
+		for n=math.max(1, math.floor((label_left - GAUGE_TICK_LABEL_MARGIN) / tick_w)), math.min(GAUGE_MAX_TICKS, math.ceil((label_right + GAUGE_TICK_LABEL_MARGIN) / tick_w)) do
+			local tx = n * tick_w
+			refs["tick"..n].visible = tx <= GAUGE_WIDTH and (tx < label_left - 1 or tx > label_right + 1)
+		end
 	end
 
-	update_threats(vault, window)
+	update_threats(vault, refs)
 end
 
 -- the pinned panel closes once its vault is offscreen, in map view (could get stuck there) or when the view is on another surface
@@ -503,37 +521,85 @@ local function is_on_screen(player, pos, margin)
 		and math.abs(pos.y - p.y) < res.height / (64*z) - margin
 end
 
--- pinned window and its vault, destroys the window if the vault is gone
----@param player LuaPlayer
----@return LuaGuiElement? window, Vault? vault
-local function get_pinned(player)
-	local window = player.gui.left[PINNED_NAME]
-	if not window then return nil, nil end
-	local vault = storage.vaults and storage.vaults[window.tags.vault]
-	if not (vault and vault.entity.valid) or window.tags.v ~= WINDOW_VERSION then
-		window.destroy()
-		return nil, nil
+---@alias VaultWindowKind "hover"|"pinned"
+
+---@class VaultWindow
+---@field window LuaGuiElement
+---@field refs GuiRefs -- named elements, from add_to
+---@field vault obj_id
+
+local WINDOW_NAMES = {hover=WINDOW_NAME, pinned=PINNED_NAME}
+
+---@param player_index player_index
+---@param kind VaultWindowKind
+local function close_window(player_index, kind)
+	local windows = storage.vault_windows[player_index]
+	local w = windows and windows[kind]
+	if not w then return end
+	if w.window.valid then
+		w.window.destroy()
 	end
-	return window, vault
+	windows[kind] = nil
+	if next(windows) == nil then
+		storage.vault_windows[player_index] = nil
+	end
 end
 
--- every GUI_FAST_UPDATE_PERIOD ticks: threat counters, pinned panel closing
+-- open window of this kind and its vault, closes it if the window or the vault is gone
+---@param player_index player_index
+---@param kind VaultWindowKind
+---@return VaultWindow? w, Vault? vault
+local function get_window(player_index, kind)
+	local windows = storage.vault_windows[player_index]
+	local w = windows and windows[kind]
+	if not w then return nil, nil end
+	local vault = storage.vaults[w.vault]
+	if not (w.window.valid and vault and vault.entity.valid) then
+		close_window(player_index, kind)
+		return nil, nil
+	end
+	return w, vault
+end
+
+-- (re)creates the window for the vault, marks placed, content filled
+---@param player LuaPlayer
+---@param kind VaultWindowKind
+---@param vault Vault
+local function open_window(player, kind, vault)
+	close_window(player.index, kind)
+	local old = player.gui.left[WINDOW_NAMES[kind]] -- without an entry (saved before vault_windows existed)
+	if old then
+		old.destroy()
+	end
+	local window, refs = get_window_defs()[kind]:add_to(player.gui.left)
+	if kind == "hover" then
+		-- the cursor over the panel clears player.selected, which closed the panel, then the vault behind it got selected again (flicker)
+		-- the panel has nothing to click, so let the cursor pass through to the world (set on all elements, the docs don't say whether children inherit it)
+		set_recursive(window, "ignored_by_interaction", true)
+	end
+	local windows = storage.vault_windows[player.index] or {}
+	windows[kind] = {window=window, refs=refs, vault=vault.id}
+	storage.vault_windows[player.index] = windows
+	place_marks(vault, refs)
+	update_content(vault, refs)
+end
+
+-- every GUI_FAST_UPDATE_PERIOD ticks for the players with an open window: threat counters, pinned panel closing
 ---@param player LuaPlayer
 function gui.update_info_gui_fast(player)
-	local window = player.gui.left[WINDOW_NAME]
-	local vault = window and storage.vaults and storage.vaults[window.tags.vault]
-	if vault and vault.entity.valid then
-		update_threats(vault, window)
+	local hover, vault = get_window(player.index, "hover")
+	if hover and vault then
+		update_threats(vault, hover.refs)
 	end
 
-	local pinned, pinned_vault = get_pinned(player)
+	local pinned, pinned_vault = get_window(player.index, "pinned")
 	if pinned and pinned_vault then
 		local e = pinned_vault.entity
 		if e.surface.index ~= player.surface.index or player.render_mode ~= defines.render_mode.game
 			or not is_on_screen(player, e.position, PINNED_CLOSE_MARGIN) then
-			pinned.destroy()
+			close_window(player.index, "pinned")
 		else
-			update_threats(pinned_vault, pinned)
+			update_threats(pinned_vault, pinned.refs)
 		end
 	end
 end
@@ -541,30 +607,44 @@ end
 -- hover preview of the selected vault, none for the pinned one, every GUI_UPDATE_PERIOD ticks and on selection change
 ---@param player LuaPlayer
 function gui.update_info_gui(player)
-	local window = player.gui.left[WINDOW_NAME]
 	local selected = player.selected
-	local vault = selected and selected.valid and selected.name == const.VAULT_NAME and get_or_init_vault(selected)
-	local _, pinned_vault = get_pinned(player)
-	if window and (not vault or vault == pinned_vault or window.tags.v ~= WINDOW_VERSION) then
-		window.destroy()
-		window = nil
+	local vault = selected and selected.valid and selected.name == const.VAULT_NAME and get_or_init_vault(selected) or nil
+	local _, pinned_vault = get_window(player.index, "pinned")
+	if not vault or vault == pinned_vault then
+		close_window(player.index, "hover")
+		return
 	end
-	if not vault or vault == pinned_vault then return end
-	if not window then
-		window = get_window_defs().hover:add_to(player.gui.left)
-		-- the cursor over the panel clears player.selected, which closed the panel, then the vault behind it got selected again (flicker)
-		-- the panel has nothing to click, so let the cursor pass through to the world (set on all elements, the docs don't say whether children inherit it)
-		set_recursive(window, "ignored_by_interaction", true)
+	local w = get_window(player.index, "hover")
+	if w and w.vault == vault.id then
+		update_content(vault, w.refs)
+	else
+		open_window(player, "hover", vault)
 	end
-	window.tags = {vault=vault.id, v=WINDOW_VERSION}
-	update_content(vault, window)
 end
 
 ---@param player LuaPlayer
 function gui.refresh_pinned(player)
-	local window, vault = get_pinned(player)
-	if window and vault then
-		update_content(vault, window)
+	local w, vault = get_window(player.index, "pinned")
+	if w and vault then
+		update_content(vault, w.refs)
+	end
+end
+
+-- recreates all open windows, for changes of what place_marks shows (quality settings, progression curve, ore restore)
+function gui.reopen_all()
+	local open = {} -- collected first, reopening changes storage.vault_windows
+	for player_index, windows in pairs(storage.vault_windows) do
+		for kind in pairs(windows) do
+			table.insert(open, {player_index, kind})
+		end
+	end
+	for _,o in ipairs(open) do
+		local player_index, kind = o[1], o[2]
+		local w, vault = get_window(player_index, kind)
+		local player = game.get_player(player_index)
+		if w and vault and player then
+			open_window(player, kind, vault)
+		end
 	end
 end
 
@@ -576,13 +656,11 @@ function gui.on_pin_input(event)
 	if not (selected and selected.valid and selected.name == const.VAULT_NAME) then return end
 	local vault = get_or_init_vault(selected)
 
-	local window, pinned_vault = get_pinned(player)
-	if window and vault == pinned_vault then
-		window.destroy()
+	local _, pinned_vault = get_window(player.index, "pinned")
+	if vault == pinned_vault then
+		close_window(player.index, "pinned")
 	else
-		window = window or get_window_defs().pinned:add_to(player.gui.left)
-		window.tags = {vault=vault.id, v=WINDOW_VERSION}
-		update_content(vault, window)
+		open_window(player, "pinned", vault)
 	end
 	gui.update_info_gui(player) -- hover preview off while pinned, back on when unpinned
 end
@@ -591,11 +669,7 @@ end
 function gui.on_gui_click(event)
 	local elem = event.element
 	if elem.valid and elem.name == PINNED_CLOSE_NAME then
-		local player = game.get_player(event.player_index) ---@cast player -nil
-		local window = player.gui.left[PINNED_NAME]
-		if window then
-			window.destroy()
-		end
+		close_window(event.player_index, "pinned")
 	end
 end
 

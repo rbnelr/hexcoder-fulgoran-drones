@@ -36,6 +36,7 @@ local deathrattles = { ---@type function(EventData.on_object_destroyed)[]
 			v.destroy()
 		end
 		storage.render_objs[event.useful_id] = nil
+		storage.vault_windows[event.useful_id] = nil -- the windows went with the player
 	end,
 }
 ---@param event EventData.on_object_destroyed
@@ -244,8 +245,11 @@ end
 -- vault gui threat counter and pinned panel closing, the rest of the gui in poll_viz
 ---@param event NthTickEventData
 local function poll_gui_fast(event)
-	for _,player in pairs(game.connected_players) do
-		gui.update_info_gui_fast(player)
+	for player_index in pairs(storage.vault_windows) do
+		local player = game.get_player(player_index)
+		if player and player.connected then
+			gui.update_info_gui_fast(player)
+		end
 	end
 end
 ---- Registration
@@ -333,6 +337,8 @@ local function on_runtime_mod_setting_changed(event)
 		else
 			register_all()
 		end
+	elseif not common.UNINSTALL then
+		gui.reopen_all() -- gauge marks depend on the quality and progression settings
 	end
 end
 

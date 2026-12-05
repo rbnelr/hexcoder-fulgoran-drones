@@ -25,6 +25,7 @@ local movement = require("control.bot_movement")
 ---@field poll_decay PollDecay?
 ---
 ---@field render_objs table<player_index, LuaRenderObject[]>
+---@field vault_windows table<player_index, table<VaultWindowKind, VaultWindow>> -- open vault windows (gui), no entry without one
 ---
 ---@field friend_end_tick integer? -- end of the running cease fire window (disable_on_damage)
 ---@field cease_fire_next_tick integer? -- the next cease fire window starts no earlier
@@ -67,6 +68,7 @@ function init(convert_scrap)
 	if s.poll_vaults == nil then s.poll_vaults = {} end
 	if s.poll_repaired == nil then s.poll_repaired = {} end
 	if s.render_objs == nil then s.render_objs = {} end
+	if s.vault_windows == nil then s.vault_windows = {} end
 	if s.startup_settings == nil then s.startup_settings = get_startup_settings() end
 	
 	-- create enemy drone force

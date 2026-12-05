@@ -3,6 +3,7 @@ local common = require("control.common")
 ---@class Vault
 local Vault = require("control.vault")
 local ore = require("control.ore_tracking")
+local gui = require("control.gui")
 
 local HOVER_VAULT_MSG = "Run command while hovering a vault ruin"
 
@@ -161,6 +162,7 @@ commands.add_command("vaults-change-ore",
 		local prof = helpers.create_profiler()
 		ore.change_ore(surface, "all", restore, convert)
 		prof.stop()
+		gui.reopen_all() -- the gauge ruler depends on the drainable total
 		-- freezes the game like the conversion, so include the time
 		log(dbg_print({"", string.format("%s scrap around all vault ruins on %s. ", what, surface.name), prof}, true))
 		return
@@ -169,6 +171,7 @@ commands.add_command("vaults-change-ore",
 	local sel = player.selected
 	if sel and sel.valid and sel.name == const.VAULT_NAME then
 		ore.change_ore(sel.surface, get_or_init_vault(sel), restore, convert)
+		gui.reopen_all() -- the gauge ruler depends on the drainable total
 		local p = sel.position
 		log(dbg_print(string.format("%s scrap around vault ruin at [gps=%d,%d,%s]", what, math.floor(p.x), math.floor(p.y), sel.surface.name), true))
 	else
