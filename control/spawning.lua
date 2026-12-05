@@ -217,7 +217,7 @@ end
 
 --#region bot spawn implementation (ascend projectile trick)
 
--- queued and emerging bots only, active bots: movement.kill_all_bots
+-- queued and emerging bots only, active bots: BotMovement:kill_all_bots
 ---@param vault Vault
 function spawning.kill_emerging_bots(vault)
 	vault.emerging_queued = {}
@@ -350,9 +350,8 @@ end
 -- and to set force and time to live
 -- quality projectiles automatically spawn bots at correct quality
 -- registered in control/events.lua
----@param register_new_bot fun(vault:Vault, bot:LuaEntity)
 ---@param event EventData.on_trigger_created_entity
-function spawning.on_trigger_created_entity(event, register_new_bot)
+function spawning.on_trigger_created_entity(event)
 	local bot = event.entity
 	local source = event.source
 	-- we are not actually being told the projectile, which makes things harder as I can't associate an id with the spawned bot
@@ -390,7 +389,7 @@ function spawning.on_trigger_created_entity(event, register_new_bot)
 		if vault then
 			--emerging projectile cleared in update_emerging
 			
-			register_new_bot(vault, bot)
+			vault.bot_movement:register_new_bot(vault, bot)
 		end
 		
 	end

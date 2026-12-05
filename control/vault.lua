@@ -29,14 +29,10 @@ local movement = require("control.bot_movement")
 -- Bots that are spawning or already active (wave may overlap, mixed from all waves)
 ---@field emerging_queued Emerging[] -- queued spawns (sorted in reverse order)
 ---@field emerging_projectiles table<integer, LuaEntity> -- emerging bots (projectiles that appear like bots that rise out of the vault)
---- active bots are in bot_movement's groups (movement.for_each_bot)
+--- active bots are in bot_movement's lists (BotMovement:for_each_bot)
 --- descending bots (projectiles) are currently not tracked and wave counts as inactive if only descending bots remain
 ---
----@field waypoints LuaEntity[]
----@field inner_waypoints LuaEntity[]
----@field waypoints_pos MapPosition[]
----@field inner_waypoints_pos MapPosition[]
----@field bot_movement BotMovement
+---@field bot_movement BotMovement -- active bots, claims and waypoints
 
 ---@class (exact) WaveInfo
 ---@field start_tick MapTick
@@ -98,11 +94,6 @@ function get_or_init_vault(entity, source_event)
 		emerging_queued={},
 		emerging_projectiles={},
 
-		waypoints={},
-		inner_waypoints={},
-		waypoints_pos={},
-		inner_waypoints_pos={},
-		
 		bot_movement=movement.BotMovement.new(),
 	}, Vault)
 	storage.vaults[id] = vault
@@ -146,7 +137,7 @@ end
 function Vault:on_destroyed()
 	--self:end_wave() -- deletes waypoints too
 	
-	movement.delete_waypoints(self)
+	self.bot_movement:delete_waypoints()
 	
 	self:update_alert()
 
@@ -169,8 +160,7 @@ end
 ---@return boolean
 function Vault:bots_active()
 	-- ignoring decending projectiles for now
-	-- groups whose bots all died stay until their next update (pruned, then removed), so this turns false up to one group period late
-	return self.entity.valid and (next(self.bot_movement) or next(self.emerging_queued) or next(self.emerging_projectiles)) and true or false
+	return self.entity.valid and (self.bot_movement:bots_active() or next(self.emerging_queued) or next(self.emerging_projectiles)) and true or false
 end
 -- offially start wave and spawn it with given parameters
 -- either called automatically by update_waves or forced by console command
@@ -209,7 +199,7 @@ function Vault:start_wave(size, freq, bot_quality_tier, depth)
 	self.cur_rnd2 = nil
 
 	-- create new waypoints every attack, ends up more random (and previously handled radius changes)
-	movement.create_waypoints(self)
+	self.bot_movement:create_waypoints(self.entity)
 
 	local new_wave = spawning.spawn_wave_bots(self, size, freq, bot_quality_tier, depth)
 	
@@ -271,7 +261,7 @@ function Vault:end_wave(kill_bots, repair_buildings)
 	
 	if kill_bots then
 		spawning.kill_emerging_bots(self)
-		movement.kill_all_bots(self, false)
+		self.bot_movement:kill_all_bots(false)
 		assert(not self:bots_active())
 	end
 	
@@ -286,10 +276,10 @@ function Vault:end_wave(kill_bots, repair_buildings)
 
 	if not self:bots_active() then
 		-- reduce entity count, waypoints only while wave active
-		movement.delete_waypoints(self)
+		self.bot_movement:delete_waypoints()
 
-		-- no groups left, so no claims either (safety reset in case a count drifted)
-		self.claims = {}
+		-- all lists are empty, drops the stale claims
+		self.bot_movement:reset_lists()
 
 		-- stop updating bots
 		storage.active_vaults[self.id] = nil

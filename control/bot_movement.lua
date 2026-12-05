@@ -1,38 +1,39 @@
 local const = require("const")
 local myutil = require("lib.myutil")
 --local common = require("control.common")
-local spawning = require("control.spawning") -- spawning must not require this file (it hands new bots over via the register_new_bot callback)
+local spawning = require("control.spawning") -- spawning must not require this file (it reaches register_new_bot through the vault's BotMovement instance)
 local movement = {}
 
 --#region profiling
 
--- const.PROFILE only: local functions are wrapped at the end of the file, sections time parts of functions, counters give the sizes behind the times
+-- const.PROFILE only: local functions are wrapped at the end of the file (BotMovement methods by profiling.wrap_modules), sections time parts of functions, counters give the sizes behind the times
 -- (the report lists counters as sums, divide by the calls of the matching timed line for averages)
 local prof = const.PROFILE and require("control.profiling") or nil
 local P_CLOSEST     = prof and prof.section("movement/pick_target: get_closest") --[[@as ProfileEntry]]
-local P_SORT        = prof and prof.section("movement.update: sort + pop dead") --[[@as ProfileEntry]]
 local C = prof and { ---@type table<string, ProfileCounter>
-	groups         = prof.counter("movement.update: groups (per call)"),
-	updates        = prof.counter("movement.update: group updates"),
-	capped         = prof.counter("movement.update: capped (more groups due than MAX_GROUPS_PER_TICK)"),
-	new_groups     = prof.counter("movement.update: group updates of new groups"),
-	late           = prof.counter("movement.update: ticks late (per group update minus new groups)"),
-	bots           = prof.counter("movement/update_group: bots (per update, before prune)"),
+	capped         = prof.counter("movement/update_list: capped calls (more groups due than MAX_GROUPS_PER_TICK)"),
+	group_updates  = prof.counter("movement/update_list: group updates"),
+	bots           = prof.counter("movement/update_list: alive bots (per group update, after compaction)"),
+	dead_groups    = prof.counter("movement/update_list: dead groups removed"),
+	merged         = prof.counter("movement/update_list: groups merged into the previous one"),
+	owner_writes   = prof.counter("movement/update_list: owner writes (bots of switched or merged groups)"),
+	switches       = prof.counter("movement/update_group: target switches"),
+	new_groups     = prof.counter("BotMovement:register_new_bot: new groups"),
+	returning      = prof.counter("movement/check_and_start_returning: bots started returning"),
+	descended      = prof.counter("movement/update_returning: bots descended"),
 	remaining      = prof.counter("movement/pick_target: target_list entries (per pick)"),
-	stale          = prof.counter("movement/pick_target: stale entries dropped (invalid or disabled)"),
-	pick_close     = prof.counter("movement/choose_next_target: -> closest target"),
-	pick_list      = prof.counter("movement/choose_next_target: -> random target"),
+	stale          = prof.counter("movement/pick_target: get_closest failed (invalid entry, list rebuilt)"),
+	claimed        = prof.counter("movement/pick_target: claimed targets skipped"),
+	pick_close     = prof.counter("movement/pick_target: -> closest target"),
+	pick_list      = prof.counter("movement/pick_target: -> random target"),
+	pick_follow    = prof.counter("movement/choose_next_target: -> follow destroyer"),
 	pick_rejected  = prof.counter("movement/choose_next_target: -> waypoint (no target or all claimed)"),
-	pick_break_off = prof.counter("movement/choose_next_target: -> waypoint (break off)"),
-	join_calls     = prof.counter("movement/regroup: try_join_other_group calls"),
-	joined         = prof.counter("movement/regroup: joined other group"),
-	disband        = prof.counter("movement/regroup: disbands"),
 } or nil
 
 --#endregion
 
-local DRAW_TARGET_LINES = true
-local DRAW_WAYPOINTS = true
+local DRAW_TARGET_LINES = false
+local DRAW_WAYPOINTS = false
 
 local MAX_GROUPS_PER_TICK = 5 -- per type
 
@@ -41,36 +42,62 @@ local MAX_GROUPS_PER_TICK = 5 -- per type
 ---@field ["fulgoran-distractor"] BotList
 ---@field ["fulgoran-destroyer"] BotList
 ---@field ["returning"] BotList
+--- target unit_number -> group that claimed it (stale if the group's key differs)
+---@field claims table<integer, BotGroupInfo>
+--- invisible move targets, only exist while a wave is active
+---@field waypoints LuaEntity[]
+---@field inner_waypoints LuaEntity[]
+---@field waypoints_pos MapPosition[]
+---@field inner_waypoints_pos MapPosition[]
 
 ---@class BotList
 ---@field read_group integer
----@field write_group integer
+---@field last_written integer -- index of the last bot written in the current pass (the next group starts at the next stride)
 ---@field update_budget number
 ---@field count integer -- index of last bot in bots
 --- list of bots grouped by group_size (array but with nil holes to pad to groups)
 ---@field bots table<integer, LuaEntity?>
---- list of targets per group
----@field targets? table<integer, LuaEntity?>
+--- per group (0-based group index, same as in bots)
+---@field groups? table<integer, BotGroupInfo>
+
+---@alias TargetKind "building"|"waypoint"|"follow"|"vault" -- follow: a destroyer, vault: fallback when nothing else is found
+
+---@class BotGroupInfo
+---@field target LuaEntity?
+---@field kind TargetKind?
+---@field size integer -- max bots in this group, rolled from group_sizes on creation
+---@field key integer? -- claim key (unit_number) of the target, nil for waypoints, the vault and dead or merged groups
 
 ---@class BotTypeConfig
----@field group_size integer
+---@field group_size integer -- stride in bots, >= every entry of group_sizes
+---@field group_sizes integer[] -- distribution of group sizes, rolled by random index
+---@field group_sizes_count integer
 ---@field update_period integer -- in ticks
 ---@field strategy "attack"|"distract"
 ---@field switch number
 ---@field switch_wp number
-
---local BEHAVIOR = { ---@type table<string, BotGroupBehavior>
---	destroyer  = { strategy="attack",   period=120, var=20, switch=0.05, switch_wp=0.12, disband=0.02, disband_wp=0.05 },
---	distractor = { strategy="distract", period= 80, var=30, switch=0.30, switch_wp=0.30, disband=0.15, disband_wp=0.15 },
---	defender   = { strategy="attack",   period= 40, var=30, switch=0.10, switch_wp=0.15, disband=0.10, disband_wp=0.40 },
---}
+---@field follow_spawn number? -- chance for a new group to follow the last spawned destroyer
+---@field follow number? -- chance to pick a destroyer to follow when switching targets
+---@field switch_follow number? -- switch chance per update while following a destroyer
 
 ---@type table<string, BotTypeConfig>
 local CONFIG = {
-	["fulgoran-defender"  ] = { group_size=5, update_period=25, strategy="attack"  , switch=0.20, switch_wp=0.15 },
-	["fulgoran-distractor"] = { group_size=3, update_period=50, strategy="distract", switch=0.80, switch_wp=0.80 },
-	["fulgoran-destroyer" ] = { group_size=1, update_period=40, strategy="attack"  , switch=0.05, switch_wp=0.12 },
+	["fulgoran-defender"  ] = { group_size=5, group_sizes={ 1,1, 2,2,2,2, 3,3,3,3,3, 4,4, 5 }, group_sizes_count=0,
+	                            update_period=35, strategy="attack"  , switch=0.12, switch_wp=0.08,
+	                            follow_spawn=0.3, follow=0.1, switch_follow=0.02 },
+	
+	["fulgoran-distractor"] = { group_size=3, group_sizes={ 1, 2,2, 3,3 }, group_sizes_count=0,
+	                            update_period=70, strategy="distract", switch=0.80, switch_wp=0.80 },
+	
+	["fulgoran-destroyer" ] = { group_size=2, group_sizes={ 1,1,1,1,1,1, 2 }, group_sizes_count=0,
+	                            update_period=50, strategy="attack"  , switch=0.05, switch_wp=0.08 },
 }
+for _,config in pairs(CONFIG) do
+	for _,size in ipairs(config.group_sizes) do
+		assert(size >= 1 and size <= config.group_size)
+		config.group_sizes_count = #config.group_sizes
+	end
+end
 
 local RETURN_UPDATE_PERIOD = 6 -- in ticks
 
@@ -82,42 +109,60 @@ movement.BotMovement = BotMovement
 
 ---@return BotMovement
 function BotMovement.new()
-	local tbl = {}
+	local self = setmetatable({
+		waypoints={},
+		inner_waypoints={},
+		waypoints_pos={},
+		inner_waypoints_pos={},
+	}, BotMovement)
+	self:reset_lists()
+	return self
+end
+
+-- empty bot lists and claims, waypoints stay
+function BotMovement:reset_lists()
 	for type,_ in pairs(CONFIG) do
 		---@type BotList
-		tbl[type] = { read_group=0, write_group=0, update_budget=0, count=0, bots={}, targets={} }
+		self[type] = { read_group=0, last_written=0, update_budget=0, count=0, bots={}, groups={} }
 	end
 	---@type BotList
-	tbl["returning"] = { read_group=0, write_group=0, update_budget=0, count=0, bots={} }
-	return setmetatable(tbl, BotMovement)
+	self["returning"] = { read_group=0, last_written=0, update_budget=0, count=0, bots={} }
+	self.claims = {}
 end
 
 ---@param list BotList
 ---@param f fun(bot:LuaEntity)
-function movement._for_each_bot(list, f)
+local function for_each_bot_in_list(list, f)
+	local bots = list.bots
 	for i=1,list.count do
-		local bot = list.bots[i]
+		local bot = bots[i]
 		if bot then
 			f(bot)
 		end
 	end
 end
 
----@param vault Vault
 ---@param f fun(bot:LuaEntity)
-function movement.for_each_bot(vault, f)
-	local bot_movement = vault.bot_movement
-	movement._for_each_bot(bot_movement["fulgoran-destroyer"], f)
-	movement._for_each_bot(bot_movement["fulgoran-distractor"], f)
-	movement._for_each_bot(bot_movement["fulgoran-defender"], f)
-	movement._for_each_bot(bot_movement["returning"], f)
+function BotMovement:for_each_bot(f)
+	for_each_bot_in_list(self["fulgoran-destroyer"], f)
+	for_each_bot_in_list(self["fulgoran-distractor"], f)
+	for_each_bot_in_list(self["fulgoran-defender"], f)
+	for_each_bot_in_list(self["returning"], f)
+end
+
+-- any bot slots in use, dead bots count until their slot is visited (up to one update pass late)
+---@return boolean
+function BotMovement:bots_active()
+	return self["fulgoran-destroyer"].count > 0
+		or self["fulgoran-distractor"].count > 0
+		or self["fulgoran-defender"].count > 0
+		or self["returning"].count > 0
 end
 
 -- active bots only, queued and emerging ones: spawning.kill_emerging_bots
----@param vault Vault
 ---@param drop_loot boolean?
-function movement.kill_all_bots(vault, drop_loot)
-	movement.for_each_bot(vault, function(e)
+function BotMovement:kill_all_bots(drop_loot)
+	self:for_each_bot(function(e)
 		if e.valid then
 			if drop_loot then
 				-- should drop loot
@@ -127,72 +172,51 @@ function movement.kill_all_bots(vault, drop_loot)
 			end
 		end
 	end)
-	vault.bot_movement = BotMovement.new()
-	--vault.claims = {}
+	self:reset_lists()
 end
 
 --#region claims
 
--- vault.claims[key] = number of groups targeting it, so groups spread over the targets and waypoints
--- keys: targets by unit_number, waypoints (simple-entities, no unit_number) by -index into their list (WAYPOINT_KEY / INNER_WAYPOINT_KEY base)
--- (waypoint indices are reused when a new wave recreates the waypoints, so their counts can be off by the groups still on old ones, reset when the vault goes inactive)
--- set_target is the only place that changes it (plus resets in movement.kill_all_bots and Vault:end_wave), the vault entity fallback has no key
+-- one group per building or destroyer: claims[unit_number] = the group that last took it as target
+-- the claim is stale once that group's key differs (it switched target, died or was merged)
+-- waypoints and the vault fallback are not claimed (key nil)
 
-local CLAIM_ACCEPT = 0.5 -- chance to take a target per group already on it (0.5^n), ~2 groups per target
-local WAYPOINT_KEY = 0
-local INNER_WAYPOINT_KEY = -1000
-
----@param vault Vault
----@param group BotGroup
----@param target LuaEntity? -- valid or nil
----@param key integer? -- claim key of the target, nil: not counted
-local function set_target(vault, group, target, key)
-	local claims = vault.claims
-	if not claims then -- vaults from saves before claims existed
-		claims = {}
-		vault.claims = claims
-	end
-
-	local old = group.target_un
-	if old then
-		local n = (claims[old] or 1) - 1
-		claims[old] = n > 0 and n or nil
-	end
-
-	if key then
-		claims[key] = (claims[key] or 0) + 1
-	end
-	group.target = target
-	group.target_un = key
+---@param self BotMovement
+---@param key integer -- unit_number
+---@return boolean
+local function is_claimed(self, key)
+	local owner = self.claims[key]
+	return owner ~= nil and owner.key == key
 end
 
--- release the group's own claim (set_target(nil)) before choosing, or it counts itself
----@param vault Vault
----@param key integer
----@return boolean
-local function claim_accepted(vault, key)
-	local claims = vault.claims
-	local n = claims and claims[key]
-	return n == nil or math.random() < CLAIM_ACCEPT ^ n
+---@param self BotMovement
+---@param info BotGroupInfo
+---@param key integer? -- unit_number of the new target, nil: not claimable
+local function claim(self, info, key)
+	info.key = key
+	if key then
+		self.claims[key] = info
+	end
 end
 
 --#endregion
 
 --#region target search
 
--- first choice the closest target, else the closest of 3 random picks, both subject to claims (claim_accepted)
+-- first choice the closest target, else the closest of 3 random picks, both skip claimed targets
+---@param self BotMovement
 ---@param vault Vault
----@param surface LuaSurface
 ---@param leader_pos MapPosition
 ---@param allow_closest boolean
 ---@return LuaEntity? target
 ---@return integer? key
-local function pick_target(vault, surface, leader_pos, allow_closest)
+local function pick_target(self, vault, leader_pos, allow_closest)
 	local list = vault:get_target_list()
 	if C then C.remaining.n = C.remaining.n + #list end
 	
 	if allow_closest then
 		if prof then prof.start(P_CLOSEST) end
+		local surface = vault.entity.surface
 		-- pcall: get_closest errors on invalid entities, then rebuild the list and retry once
 		-- this does not seem to add any significant perf overhead, and even with all possible handlers, scripts can still delete entities so this could crash
 		local ok, closest = pcall(surface.get_closest, leader_pos, list)
@@ -213,10 +237,11 @@ local function pick_target(vault, surface, leader_pos, allow_closest)
 
 		if closest then
 			local key = closest.unit_number ---@cast key -nil
-			if claim_accepted(vault, key) then
+			if not is_claimed(self, key) then
 				if C then C.pick_close.n = C.pick_close.n + 1 end
 				return closest, key
 			end
+			if C then C.claimed.n = C.claimed.n + 1 end
 		end
 	end
 
@@ -226,101 +251,138 @@ local function pick_target(vault, surface, leader_pos, allow_closest)
 	for try=1,3 do
 		local t = list[math.random(n)]
 		local key = t.unit_number ---@cast key -nil
-		if claim_accepted(vault, key) then
+		if not is_claimed(self, key) then
 			local p = t.position
 			local dx, dy = p.x - leader_pos.x, p.y - leader_pos.y
 			local d2 = dx*dx + dy*dy
 			if not best_d2 or d2 < best_d2 then
 				best, best_key, best_d2 = t, key, d2
 			end
+		elseif C then
+			C.claimed.n = C.claimed.n + 1
 		end
 	end
 	if best and C then C.pick_list.n = C.pick_list.n + 1 end
 	return best, best_key
 end
 
--- closest of 3 random waypoints, subject to claims, if all are claimed the closest one anyway
----@param vault Vault
+-- closest of 3 random waypoints
 ---@param leader_pos MapPosition
 ---@param waypoints LuaEntity[]
 ---@param waypoints_pos MapPosition[]
----@param key_base integer
 ---@return LuaEntity? waypoint
----@return integer? key
-local function pick_waypoint(vault, leader_pos, waypoints, waypoints_pos, key_base)
+local function pick_waypoint(leader_pos, waypoints, waypoints_pos)
 	local n = #waypoints
 	if n == 0 then return nil end
 
-	local best, best_key, best_d2
-	local any, any_key, any_d2 -- ignoring claims
+	local best, best_d2
 	for try=1,3 do
 		local i = math.random(n)
 		local w = waypoints[i]
 		local p = waypoints_pos[i]
 		--if w.valid then -- This should never happen unless other mods mess around
-			local key = key_base - i
 			--local p = w.position
 			local dx, dy = p.x - leader_pos.x, p.y - leader_pos.y
 			local d2 = dx*dx + dy*dy
-			if not any_d2 or d2 < any_d2 then
-				any, any_key, any_d2 = w, key, d2
-			end
-			if claim_accepted(vault, key) and (not best_d2 or d2 < best_d2) then
-				best, best_key, best_d2 = w, key, d2
+			if not best_d2 or d2 < best_d2 then
+				best, best_d2 = w, d2
 			end
 		--end
 	end
-	if best then return best, best_key end
-	return any, any_key
+	return best
+end
+
+-- closest of 2 random unclaimed destroyers (slots can be nil during a compaction pass, or dead)
+---@param self BotMovement
+---@param leader_pos MapPosition
+---@return LuaEntity? destroyer
+---@return integer? key
+local function pick_destroyer(self, leader_pos)
+	local list = self["fulgoran-destroyer"]
+	local n = list.count
+	if n == 0 then return nil end
+
+	local best, best_key, best_d2
+	for try=1,2 do
+		local d = list.bots[math.random(n)]
+		if d and d.valid then
+			local key = d.unit_number ---@cast key -nil
+			if not is_claimed(self, key) then
+				local p = d.position
+				local dx, dy = p.x - leader_pos.x, p.y - leader_pos.y
+				local d2 = dx*dx + dy*dy
+				if not best_d2 or d2 < best_d2 then
+					best, best_key, best_d2 = d, key, d2
+				end
+			end
+		end
+	end
+	return best, best_key
 end
 
 -- choose bot target when it wants to switch: targets fall back to waypoints, waypoints to the vault itself
----@param strategy "attack"|"distract"
----@param leader_pos MapPosition
+-- types with config.follow sometimes follow a destroyer instead
+---@param self BotMovement
 ---@param vault Vault
+---@param config BotTypeConfig
+---@param leader_pos MapPosition
 ---@param allow_closest boolean
 ---@return LuaEntity target
----@return integer? key -- claim key, nil for the vault fallback
-local function choose_next_target(strategy, leader_pos, vault, allow_closest)
-	local waypoints, waypoints_pos, key_base
-	if strategy == "attack" then
-		waypoints, waypoints_pos, key_base = vault.waypoints, vault.waypoints_pos, WAYPOINT_KEY
-		
-		local target, key = pick_target(vault, vault.entity.surface, leader_pos, allow_closest)
-		if target then return target, key end
+---@return TargetKind kind
+---@return integer? key -- claim key, nil for waypoints and the vault fallback
+local function choose_next_target(self, vault, config, leader_pos, allow_closest)
+	if config.follow and math.random() < config.follow then
+		local destroyer, key = pick_destroyer(self, leader_pos)
+		if destroyer then
+			if C then C.pick_follow.n = C.pick_follow.n + 1 end
+			return destroyer, "follow", key
+		end
+	end
+
+	local waypoints, waypoints_pos
+	if config.strategy == "attack" then
+		waypoints, waypoints_pos = self.waypoints, self.waypoints_pos
+
+		local target, key = pick_target(self, vault, leader_pos, allow_closest)
+		if target then return target, "building", key end
 		-- no target or all claimed: waypoint instead of swarming the remaining targets
 		if C then C.pick_rejected.n = C.pick_rejected.n + 1 end
 	else
-		waypoints, waypoints_pos, key_base = vault.inner_waypoints, vault.inner_waypoints_pos, INNER_WAYPOINT_KEY
+		waypoints, waypoints_pos = self.inner_waypoints, self.inner_waypoints_pos
 	end
 
 	-- go to waypoint acts like a random patrol
-	local waypoint, key = pick_waypoint(vault, leader_pos, waypoints, waypoints_pos, key_base)
-	if waypoint then return waypoint, key end
+	local waypoint = pick_waypoint(leader_pos, waypoints, waypoints_pos)
+	if waypoint then return waypoint, "waypoint", nil end
 
 	-- no waypoint found?
 	--assert(vault.entity.valid)
-	return vault.entity, nil
+	return vault.entity, "vault", nil
 end
 
 --#endregion
 
--- always switch from disabled targets, else randomly, more likely close to the target
+-- always switch from invalid or disabled targets and the vault fallback, else randomly, more likely close to the target
 ---@param config BotTypeConfig
 ---@param leader_pos MapPosition
 ---@param target LuaEntity? -- current target
+---@param kind TargetKind?
 ---@return boolean should_switch
 ---@return boolean allow_closest -- don't check closest since current target still valid
-local function should_switch_target(config, leader_pos, target)
-	if not (target ~= nil and target.valid) then
+local function should_switch_target(config, leader_pos, target, kind)
+	if not (target ~= nil and target.valid) or kind == "vault" then
 		return true, true
 	end
-	
-	local is_wp = target.name == const.WAYPOINT
+
+	if kind == "follow" then
+		return math.random() < config.switch_follow, false
+	end
+
+	local is_wp = kind == "waypoint"
 	if not (is_wp or target.is_military_target) then
 		return true, true
 	end
-	
+
 	local chance = is_wp and config.switch_wp or config.switch
 	chance = chance * math.max(1 - myutil.get_distance(leader_pos, target.position) / 20, 0.025)
 	return math.random() < chance, false
@@ -328,53 +390,92 @@ end
 
 ---@param vault Vault
 ---@param bot LuaEntity
-function movement.register_new_bot(vault, bot)
+function BotMovement:register_new_bot(vault, bot)
 	--form_new_group(vault.bot_movement, bot, CONFIG_CODE[bot.name])
 	
 	local bot_type = bot.name
 	local config = CONFIG[bot_type]
-	local list = vault.bot_movement[bot_type]
-	
+	local list = self[bot_type]
+	local groups = list.groups ---@cast groups -nil
+	local group_size = config.group_size
+
+	-- join the last group if it has not reached its size yet, else start a new group
 	local count = list.count
-	local group_idx = math.floor(count / config.group_size) -- 0-based
+	
+	local group_idx = math.floor((count-1) / group_size) -- 0-based, -1 if empty
+	local info = count > 0 and groups[group_idx] or nil
+	local current_size = count - group_idx*group_size
+	local new_group = not (info and current_size < info.size)
+	if new_group then
+		count = math.ceil(count / group_size) * group_size -- pad to the start of the next group
+		group_idx = count / group_size
+
+		info = { target=nil, kind=nil, size=config.group_sizes[math.random(config.group_sizes_count)] }
+		groups[group_idx] = info
+		if C then C.new_groups.n = C.new_groups.n + 1 end
+	end
+	---@cast info -nil
+
 	count = count + 1
 	list.count = count
 	list.bots[count] = bot
-	
+
 	-- set target immediately
-	local target = list.targets[group_idx]
-	target = target and target.valid and target or choose_next_target(config.strategy, bot.position, vault, false)
+	local target = info.target
+	if not (target and target.valid) then
+		target = nil
+		local key
+		-- new groups sometimes escort the last spawned destroyer (emerged together)
+		if new_group and config.follow_spawn and math.random() < config.follow_spawn then
+			local destroyers = self["fulgoran-destroyer"]
+			local destroyer = destroyers.bots[destroyers.count]
+			if destroyer and destroyer.valid then
+				key = destroyer.unit_number ---@cast key -nil
+				if not is_claimed(self, key) then
+					target = destroyer
+					info.kind = "follow"
+				end
+			end
+		end
+		if not target then
+			target, info.kind, key = choose_next_target(self, vault, config, bot.position, false)
+		end
+		info.target = target
+		claim(self, info, key)
+	end
 	bot.combat_robot_owner = target
-	list.targets[group_idx] = target
 end
 
 -- bots low on time_to_live fly back to the vault: appends the bot to the returning list, the caller drops it from its group
+---@param self BotMovement
 ---@param vault Vault
 ---@param bot LuaEntity -- valid
 ---@return boolean started
-local function check_and_start_returning(vault, bot)
+local function check_and_start_returning(self, vault, bot)
 	if not const.DRONES_TRY_TO_RETURN or bot.time_to_live >= const.RETURN_TIME then
 		return false
 	end
-	local list = vault.bot_movement["returning"]
+	local list = self["returning"]
 	local count = list.count + 1
 	list.count = count
 	list.bots[count] = bot
 	bot.combat_robot_owner = vault.entity
+	if C then C.returning.n = C.returning.n + 1 end
 	return true
 end
 
 -- returning bots already fly to the vault (owner set in check_and_start_returning), descend them once close enough to the shaft center
 -- same budget and compaction as update_list, but every bot on its own and no target switching
+---@param self BotMovement
 ---@param vault Vault
----@param list BotList
-local function update_returning(vault, list)
+local function update_returning(self, vault)
+	local list = self["returning"]
 	local bots = list.bots
 	local count = list.count
 
 	if count == 0 then
 		list.read_group = 0
-		list.write_group = 0
+		list.last_written = 0
 		list.update_budget = 0
 		return
 	end
@@ -386,7 +487,7 @@ local function update_returning(vault, list)
 	local budget = list.update_budget + count / RETURN_UPDATE_PERIOD
 
 	local read = list.read_group
-	local write = list.write_group
+	local write = list.last_written
 
 	while budget >= 1 do
 		read = read + 1
@@ -407,6 +508,7 @@ local function update_returning(vault, list)
 			-- out of time = would expire before the next update
 			if time_left <= RETURN_UPDATE_PERIOD + 1 or radius_fraction < time_passed_fraction then
 				spawning.descend_bot(vault, bot)
+				if C then C.descended.n = C.descended.n + 1 end
 			else
 				write = write + 1
 				bots[write] = bot
@@ -424,11 +526,12 @@ local function update_returning(vault, list)
 	end
 
 	list.read_group = read
-	list.write_group = write
+	list.last_written = write
 	list.update_budget = budget
 	list.count = count
 end
 
+---@param self BotMovement
 ---@param vault Vault
 ---@param bots LuaEntity[]
 ---@param read_group integer
@@ -436,7 +539,7 @@ end
 ---@param group_size integer
 ---@return integer? first -- first alive bot after compaction or nil
 ---@return integer? last
-local function compact_group(vault, bots, read_group, write_group, group_size)
+local function compact_group(self, vault, bots, read_group, write_group, group_size)
 	local r_base = read_group*group_size
 	local w_base = write_group*group_size
 	local w = w_base
@@ -444,7 +547,7 @@ local function compact_group(vault, bots, read_group, write_group, group_size)
 		local bot = bots[r]
 		if bot ~= nil then
 			bots[r] = nil
-			if bot.valid and not check_and_start_returning(vault, bot) then
+			if bot.valid and not check_and_start_returning(self, vault, bot) then
 				w = w + 1
 				bots[w] = bot
 			end
@@ -459,124 +562,162 @@ local function compact_group(vault, bots, read_group, write_group, group_size)
 	end
 end
 
+-- move the bots first..last (just compacted to write_group) into the previous written group if they fit within its size
 ---@param bots LuaEntity[]
+---@param groups table<integer, BotGroupInfo>
 ---@param write_group integer
 ---@param group_size integer
----@return integer last_written -- = new count
-local function find_last_written(bots, write_group, group_size)
-	if write_group == 0 then
-		return 0
-	end
-	
-	local base = (write_group-1)*group_size
-	for i = base+1, base+group_size do
-		if bots[i] == nil then
-			return i-1
-		end
-	end
-	return base+group_size
-end
-
----@param bots LuaEntity[]
----@param config BotTypeConfig
----@param vault Vault
----@param target LuaEntity?
+---@param last_written integer -- last bot of the previous group
 ---@param first integer
 ---@param last integer
----@return LuaEntity? new_target
-local function update_group(bots, config, vault, target, first, last)
+---@return integer? last_written -- new last bot of the previous group, nil if not merged
+local function merge_into_previous(bots, groups, write_group, group_size, last_written, first, last)
+	if write_group == 0 then
+		return nil
+	end
+	local prev = groups[write_group-1]
+	local prev_current_size = last_written - (write_group-1)*group_size
+	if prev_current_size + (last - first + 1) > prev.size then
+		return nil
+	end
+	local target = prev.target
+	if not (target and target.valid) then
+		return nil
+	end
+
+	for i=first,last do
+		local bot = bots[i] ---@cast bot -nil
+		bots[i] = nil
+		last_written = last_written + 1
+		bots[last_written] = bot
+		bot.combat_robot_owner = target
+	end
+	return last_written
+end
+
+-- switch the group's target if needed (info.target, info.kind)
+---@param self BotMovement
+---@param vault Vault
+---@param bots LuaEntity[]
+---@param config BotTypeConfig
+---@param info BotGroupInfo
+---@param first integer
+---@param last integer
+local function update_group(self, vault, bots, config, info, first, last)
 	local leader = bots[first] ---@cast leader -nil
 	local leader_pos = leader.position
-	
-	local should_switch, allow_closest = should_switch_target(config, leader_pos, target)
+
+	local target = info.target
+	local should_switch, allow_closest = should_switch_target(config, leader_pos, target, info.kind)
 	if should_switch then
-		local new_target = choose_next_target(config.strategy, leader_pos, vault, allow_closest)
-		
+		local new_target, new_kind, new_key = choose_next_target(self, vault, config, leader_pos, allow_closest)
+		info.kind = new_kind
+		claim(self, info, new_key)
+
 		if new_target ~= target then
-			target = new_target
-			
+			info.target = new_target
+			if C then
+				C.switches.n = C.switches.n + 1
+				C.owner_writes.n = C.owner_writes.n + (last - first + 1)
+			end
+
 			for i=first,last do -- all alive bots
 				bots[i].combat_robot_owner = new_target
 			end
 		end
 	end
-	
-	return target
 end
 
 --
+---@param self BotMovement
 ---@param vault Vault
 ---@param list BotList
 ---@param config BotTypeConfig
-local function update_list(vault, list, config)
+local function update_list(self, vault, list, config)
 	local bots = list.bots
-	local targets = list.targets ---@cast targets -nil
-	
+	local groups = list.groups ---@cast groups -nil
+
 	local group_size = config.group_size
 	local count = list.count
 	local num_groups = math.ceil(count / group_size)
 	
 	if num_groups == 0 then
 		list.read_group = 0
-		list.write_group = 0
+		list.last_written = 0
 		list.update_budget = 0
 		return
 	end
 	
 	local budget = list.update_budget
 	budget = budget + math.min(MAX_GROUPS_PER_TICK, num_groups / config.update_period)
+	if C and num_groups / config.update_period > MAX_GROUPS_PER_TICK then C.capped.n = C.capped.n + 1 end
 	
 	local read_group = list.read_group
-	local write_group = list.write_group
+	local last_written = list.last_written
+	local write_group = math.ceil(last_written / group_size)
 	
 	while budget >= 1 do
-		local first, last = compact_group(vault, bots, read_group, write_group, group_size)
-		
-		local target = targets[read_group]
-		targets[read_group] = nil
-		
+		local first, last = compact_group(self, vault, bots, read_group, write_group, group_size)
+
+		local info = groups[read_group]
+		groups[read_group] = nil
+		read_group = read_group + 1
+		if C then C.group_updates.n = C.group_updates.n + 1 end
+
 		if first then ---@cast last -nil
-			target = update_group(bots, config, vault, target, first, last)
-			targets[write_group] = target
-			
-			write_group = write_group + 1
+			if C then C.bots.n = C.bots.n + (last - first + 1) end
+			local merged_last = merge_into_previous(bots, groups, write_group, group_size, last_written, first, last)
+			if merged_last then
+				if C then
+					C.merged.n = C.merged.n + 1
+					C.owner_writes.n = C.owner_writes.n + (last - first + 1)
+				end
+				last_written = merged_last
+				info.key = nil -- releases its claim
+			else
+				update_group(self, vault, bots, config, info, first, last)
+				
+				groups[write_group] = info
+				write_group = write_group + 1
+				
+				last_written = last
+			end
+		else
+			if C then C.dead_groups.n = C.dead_groups.n + 1 end
+			info.key = nil -- all bots dead or returning, releases its claim
 		end
 		
 		budget = budget - 1
 		
-		read_group = read_group + 1
-		
 		if read_group * group_size >= count then -- this was the last group
-			count = find_last_written(bots, write_group, group_size)
+			count = last_written
 			
 			read_group = 0
 			write_group = 0
+			last_written = 0
 		end
 	end
 	
 	list.read_group = read_group
-	list.write_group = write_group
+	list.last_written = last_written
 	list.update_budget = budget
 	list.count = count
 end
 
--- scheduler: groups sorted by next_tick, update the due ones at the front, then resort
+-- every list updates a share of its groups per tick, so each group is updated once per update_period
 ---@param vault Vault
----@param cur_tick MapTick
-function movement.update(vault, cur_tick)
-	local bot_movement = vault.bot_movement
-	
-	update_list(vault, bot_movement["fulgoran-destroyer"], CONFIG["fulgoran-destroyer"])
-	update_list(vault, bot_movement["fulgoran-distractor"], CONFIG["fulgoran-distractor"])
-	update_list(vault, bot_movement["fulgoran-defender"], CONFIG["fulgoran-defender"])
-	update_returning(vault, bot_movement["returning"])
+function BotMovement:update(vault)
+	update_list(self, vault, self["fulgoran-destroyer"], CONFIG["fulgoran-destroyer"])
+	update_list(self, vault, self["fulgoran-distractor"], CONFIG["fulgoran-distractor"])
+	update_list(self, vault, self["fulgoran-defender"], CONFIG["fulgoran-defender"])
+	update_returning(self, vault)
 
 	if const.DEBUG then
 		if DRAW_TARGET_LINES then
-			movement.draw_target_lines(vault)
+			self:draw_target_lines()
 		end
 		if DRAW_WAYPOINTS then
-			movement.draw_waypoints(vault)
+			self:draw_waypoints()
 		end
 	end
 end
@@ -585,9 +726,8 @@ local DBG_COL = {
 	["fulgoran-defender"] = {0,0,1}, ["fulgoran-distractor"] = {0,1,0}, ["fulgoran-destroyer"] = {1,0,0},
 }
 
----@param vault Vault
-function movement.draw_target_lines(vault)
-	movement.for_each_bot(vault, function(bot)
+function BotMovement:draw_target_lines()
+	self:for_each_bot(function(bot)
 		if bot.valid then
 			local owner = bot.combat_robot_owner
 			if owner and owner.valid then
@@ -597,14 +737,13 @@ function movement.draw_target_lines(vault)
 		end
 	end)
 end
----@param vault Vault
-function movement.draw_waypoints(vault)
-	for _,w in pairs(vault.waypoints) do
+function BotMovement:draw_waypoints()
+	for _,w in pairs(self.waypoints) do
 		if w.valid then
 			rendering.draw_circle{surface=w.surface, target=w, radius=1.5, color={0,1,0}, time_to_live=1}
 		end
 	end
-	for _,w in pairs(vault.inner_waypoints) do
+	for _,w in pairs(self.inner_waypoints) do
 		if w.valid then
 			rendering.draw_circle{surface=w.surface, target=w, radius=1, color={0,1,1}, time_to_live=1}
 		end
@@ -615,9 +754,12 @@ end
 
 -- create random invisible waypoints to act as drone movement targets
 -- because drones cannot be instructed to move to arbitrary positions
----@param vault Vault
-function movement.create_waypoints(vault)
-	movement.delete_waypoints(vault)
+---@param vault_entity LuaEntity
+function BotMovement:create_waypoints(vault_entity)
+	self:delete_waypoints()
+	
+	local surface = vault_entity.surface
+	local vault_pos = vault_entity.position
 	
 	local center_count = 2
 	local inner_count = 14
@@ -634,80 +776,80 @@ function movement.create_waypoints(vault)
 	for i=1,center_count do
 		local a = (i + math.random()*0.5)/center_count
 		local r = math.random()
-		local waypoint = vault.entity.surface.create_entity{
+		local waypoint = surface.create_entity{
 			name=const.WAYPOINT,
-			position = myutil.coords_to_circle(vault.entity.position, centerR, 0, a, r),
+			position = myutil.coords_to_circle(vault_pos, centerR, 0, a, r),
 			preserve_ghosts_and_corpses = true, -- ??
 		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
-		table.insert(vault.inner_waypoints, waypoint)
-		table.insert(vault.inner_waypoints_pos, waypoint.position)
+		table.insert(self.inner_waypoints, waypoint)
+		table.insert(self.inner_waypoints_pos, waypoint.position)
 	end
 	-- waypoints just outside vault (shared for all drones)
 	for i=1,inner_count do
 		local a = (i + math.random())/inner_count
 		local r = math.random()
-		local waypoint = vault.entity.surface.create_entity{
+		local waypoint = surface.create_entity{
 			name=const.WAYPOINT,
-			--position = myutil.random_in_circle_center_bias(vault.entity.position, innerR, minR),
-			position = myutil.coords_to_circle(vault.entity.position, innerR, minR, a, r),
+			--position = myutil.random_in_circle_center_bias(vault_pos, innerR, minR),
+			position = myutil.coords_to_circle(vault_pos, innerR, minR, a, r),
 			preserve_ghosts_and_corpses = true, -- ??
 		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
-		table.insert(vault.inner_waypoints, waypoint)
-		table.insert(vault.waypoints, waypoint)
+		table.insert(self.inner_waypoints, waypoint)
+		table.insert(self.waypoints, waypoint)
 		
-		table.insert(vault.inner_waypoints_pos, waypoint.position)
-		table.insert(vault.waypoints_pos, waypoint.position)
+		table.insert(self.inner_waypoints_pos, waypoint.position)
+		table.insert(self.waypoints_pos, waypoint.position)
 	end
 	-- waypoints over defense area and not over vault
 	for i=1,count do
-		local waypoint = vault.entity.surface.create_entity{
+		local waypoint = surface.create_entity{
 			name=const.WAYPOINT,
-			--position = myutil.random_in_circle(vault.entity.position, R, innerR),
-			position = myutil.random_in_circle_center_bias(vault.entity.position, R, innerR),
+			--position = myutil.random_in_circle(vault_pos, R, innerR),
+			position = myutil.random_in_circle_center_bias(vault_pos, R, innerR),
 			preserve_ghosts_and_corpses = true, -- ??
 		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
-		table.insert(vault.waypoints, waypoint)
-		table.insert(vault.waypoints_pos, waypoint.position)
+		table.insert(self.waypoints, waypoint)
+		table.insert(self.waypoints_pos, waypoint.position)
 	end
 end
----@param vault Vault
-function movement.delete_waypoints(vault)
-	--if vault.waypoints then -- never nil right now
-		for _,e in pairs(vault.waypoints) do
+function BotMovement:delete_waypoints()
+	--if self.waypoints then -- never nil right now
+		for _,e in pairs(self.waypoints) do
 			e.destroy()
 		end
-		for _,e in pairs(vault.inner_waypoints) do
+		for _,e in pairs(self.inner_waypoints) do
 			e.destroy() -- destroy already destroyed shared waypoints ok, make sure to destroy center ones
 		end
 		
-		vault.waypoints = {}
-		vault.inner_waypoints = {}
-		vault.waypoints_pos={}
-		vault.inner_waypoints_pos={}
+		self.waypoints = {}
+		self.inner_waypoints = {}
+		self.waypoints_pos={}
+		self.inner_waypoints_pos={}
 	--end
 end
 
 --#endregion
 
 -- after all definitions, the callers above see the wrappers through their upvalues
--- per group or per target pick only: per bot helpers (try_join_other_group, add_member, owner_for) would cost more in the wrapper than they do, see the counters instead
+-- per list, group or target pick only: per bot helpers (check_and_start_returning, is_claimed, claim) would cost more in the wrapper than they do, see the counters instead
+-- BotMovement methods are wrapped by profiling.wrap_modules
 if prof then
-	update_group           = prof.wrap("movement/update_group", update_group)
+	update_list            = prof.wrap("movement/update_list", update_list)
 	update_returning       = prof.wrap("movement/update_returning", update_returning)
-	prune_members          = prof.wrap("movement/prune_members", prune_members)
-	regroup                = prof.wrap("movement/regroup", regroup)
-	should_switch          = prof.wrap("movement/should_switch", should_switch)
+	compact_group          = prof.wrap("movement/compact_group", compact_group)
+	merge_into_previous    = prof.wrap("movement/merge_into_previous", merge_into_previous)
+	update_group           = prof.wrap("movement/update_group", update_group)
+	should_switch_target   = prof.wrap("movement/should_switch_target", should_switch_target)
 	choose_next_target     = prof.wrap("movement/choose_next_target", choose_next_target)
 	pick_target            = prof.wrap("movement/pick_target", pick_target)
 	pick_waypoint          = prof.wrap("movement/pick_waypoint", pick_waypoint)
-	apply_owners           = prof.wrap("movement/apply_owners", apply_owners)
-	set_target             = prof.wrap("movement/set_target", set_target)
+	pick_destroyer         = prof.wrap("movement/pick_destroyer", pick_destroyer)
 end
 
 return movement

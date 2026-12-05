@@ -6,7 +6,6 @@ local dmg = require("control.disable_on_damage")
 local Vault = require("control.vault")
 local depth_scaling = require("control.depth_scaling")
 local dead_bots = require("control.dead_bots")
-local movement = require("control.bot_movement")
 local gui = require("control.gui")
 local spawning = require("control.spawning")
 local ore = require("control.ore_tracking")
@@ -216,11 +215,11 @@ local function on_tick(event)
 			end
 			spawning.update_emerging(vault)
 			
-			movement.update(vault, cur_tick)
+			vault.bot_movement:update(vault)
 		else
 			vault:end_wave(true) -- true: actually make wave inactive
 			
-			assert(next(vault.waypoints) == nil)
+			assert(next(vault.bot_movement.waypoints) == nil)
 		end
 	end
 	
@@ -272,7 +271,7 @@ local function register_all()
 	script.on_event(defines.events.on_entity_died, on_entity_died, died_filter)
 	script.on_event(defines.events.on_entity_damaged, dmg.on_entity_damaged, dmg.filter_targets_on_dmg)
 	script.on_event(defines.events.on_chunk_generated, on_chunk_generated)
-	script.on_event(defines.events.on_trigger_created_entity, function(event) spawning.on_trigger_created_entity(event, movement.register_new_bot) end)
+	script.on_event(defines.events.on_trigger_created_entity, spawning.on_trigger_created_entity)
 	script.on_event(defines.events.on_resource_depleted, ore.on_resource_depleted) -- inf or finite version, by the inf scrap setting
 
 	script.on_event(defines.events.on_research_finished, dead_bots.update_unlocked_qualities)
