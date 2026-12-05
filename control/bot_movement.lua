@@ -55,6 +55,8 @@ local MAX_GROUPS_PER_TICK = 4 -- per type
 ---@field last_written integer -- index of the last bot written in the current pass (the next group starts at the next stride)
 ---@field update_budget number
 ---@field count integer -- index of last bot in bots
+---@field pass integer? -- completed passes over the list, time_to_live is checked every ttl_check_passes-th pass (not in the returning list)
+---@field expiry table<integer, MapTick>? -- returning list only: tick each bot expires, same index as bots
 --- list of bots grouped by group_size (array but with nil holes to pad to groups)
 ---@field bots table<integer, LuaEntity?>
 --- per group (0-based group index, same as in bots)
@@ -73,6 +75,7 @@ local MAX_GROUPS_PER_TICK = 4 -- per type
 ---@field group_sizes integer[] -- distribution of group sizes, rolled by random index
 ---@field group_sizes_count integer
 ---@field update_period integer -- in ticks
+---@field ttl_check_passes integer -- passes between time_to_live checks, from TTL_CHECK_PERIOD
 ---@field strategy "attack"|"distract"
 ---@field switch number
 ---@field switch_wp number
@@ -83,16 +86,23 @@ local MAX_GROUPS_PER_TICK = 4 -- per type
 ---@type table<string, BotTypeConfig>
 local CONFIG = {
 	["fulgoran-defender"  ] = { group_size=5, group_sizes={ 1,1, 2,2,2,2, 3,3,3,3,3, 4,4, 5 }, group_sizes_count=0,
-	                            update_period=35, strategy="attack"  , switch=0.12, switch_wp=0.08,
+	                            update_period=35, strategy="attack", ttl_check_passes=0,
+								switch=0.12, switch_wp=0.08, 
 	                            follow_spawn=0.3, follow=0.1, switch_follow=0.02 },
 	
 	["fulgoran-distractor"] = { group_size=3, group_sizes={ 1, 2,2, 3,3 }, group_sizes_count=0,
-	                            update_period=70, strategy="distract", switch=0.80, switch_wp=0.80 },
+	                            update_period=70, strategy="distract", ttl_check_passes=0,
+								switch=0.80, switch_wp=0.80 },
 	
 	["fulgoran-destroyer" ] = { group_size=2, group_sizes={ 1,1,1,1,1,1, 2 }, group_sizes_count=0,
-	                            update_period=50, strategy="attack"  , switch=0.05, switch_wp=0.08 },
+	                            update_period=50, strategy="attack", ttl_check_passes=0,
+								switch=0.05, switch_wp=0.08 },
 }
+-- only check time_to_live every 2 seconds, to squeeze out a bit more performance (API calls are slow)
+local TTL_CHECK_PERIOD = 120 -- in ticks, how often each bot's time_to_live is checked for returning (rounded to whole passes)
+
 for _,config in pairs(CONFIG) do
+	config.ttl_check_passes = math.max(1, math.floor(TTL_CHECK_PERIOD / config.update_period + 0.5))
 	for _,size in ipairs(config.group_sizes) do
 		assert(size >= 1 and size <= config.group_size)
 		config.group_sizes_count = #config.group_sizes
@@ -101,7 +111,10 @@ end
 
 local RETURN_UPDATE_PERIOD = 6 -- in ticks
 
+local cur_tick = 0 -- tick of the running BotMovement:update
+
 ---@class BotMovement
+---@field shaft_center MapPosition -- vault shaft center (returning bots descend there), set with the waypoints
 local BotMovement = {}
 BotMovement.__index = BotMovement
 
@@ -123,10 +136,10 @@ end
 function BotMovement:reset_lists()
 	for type,_ in pairs(CONFIG) do
 		---@type BotList
-		self[type] = { read_group=0, last_written=0, update_budget=0, count=0, bots={}, groups={} }
+		self[type] = { read_group=0, last_written=0, update_budget=0, count=0, pass=0, bots={}, groups={} }
 	end
 	---@type BotList
-	self["returning"] = { read_group=0, last_written=0, update_budget=0, count=0, bots={} }
+	self["returning"] = { read_group=0, last_written=0, update_budget=0, count=0, bots={}, expiry={} }
 	self.claims = {}
 end
 
@@ -452,13 +465,16 @@ end
 ---@param bot LuaEntity -- valid
 ---@return boolean started
 local function check_and_start_returning(self, vault, bot)
-	if not const.DRONES_TRY_TO_RETURN or bot.time_to_live >= const.RETURN_TIME then
+	if not const.DRONES_TRY_TO_RETURN then return false end
+	local ttl = bot.time_to_live
+	if ttl >= const.RETURN_TIME then
 		return false
 	end
 	local list = self["returning"]
 	local count = list.count + 1
 	list.count = count
 	list.bots[count] = bot
+	list.expiry[count] = cur_tick + ttl
 	bot.combat_robot_owner = vault.entity
 	if C then C.returning.n = C.returning.n + 1 end
 	return true
@@ -480,9 +496,8 @@ local function update_returning(self, vault)
 		return
 	end
 
-	local vault_e = vault.entity
-	local vault_center = { x = const.VAULT_SHAFT_CENTER.x + vault_e.position.x,
-	                       y = const.VAULT_SHAFT_CENTER.y + vault_e.position.y }
+	local vault_center = self.shaft_center
+	local expiry = list.expiry ---@cast expiry -nil
 
 	local budget = list.update_budget + count / RETURN_UPDATE_PERIOD
 
@@ -492,13 +507,15 @@ local function update_returning(self, vault)
 	while budget >= 1 do
 		read = read + 1
 		local bot = bots[read]
+		local expire_tick = expiry[read]
 		bots[read] = nil
+		expiry[read] = nil
 
 		if bot and bot.valid then
 			local dist = myutil.get_distance(bot.position, vault_center)
 			local radius_fraction = dist / (const.VAULT_SHAFT_RADIUS*1.2) -- 0-1, or higher if outside
 
-			local time_left = bot.time_to_live
+			local time_left = expire_tick - cur_tick
 			local time_passed_fraction = 1 - time_left / const.RETURN_TIME -- 1: no time left, 0: all time remain
 
 			-- bots get pushed away from each other, sometimes preventing them from moving towards vault
@@ -512,6 +529,7 @@ local function update_returning(self, vault)
 			else
 				write = write + 1
 				bots[write] = bot
+				expiry[write] = expire_tick
 			end
 		end
 
@@ -537,9 +555,10 @@ end
 ---@param read_group integer
 ---@param write_group integer
 ---@param group_size integer
+---@param check_ttl boolean -- move bots low on time_to_live to the returning list
 ---@return integer? first -- first alive bot after compaction or nil
 ---@return integer? last
-local function compact_group(self, vault, bots, read_group, write_group, group_size)
+local function compact_group(self, vault, bots, read_group, write_group, group_size, check_ttl)
 	local r_base = read_group*group_size
 	local w_base = write_group*group_size
 	local w = w_base
@@ -547,7 +566,7 @@ local function compact_group(self, vault, bots, read_group, write_group, group_s
 		local bot = bots[r]
 		if bot ~= nil then
 			bots[r] = nil
-			if bot.valid and not check_and_start_returning(self, vault, bot) then
+			if bot.valid and not (check_ttl and check_and_start_returning(self, vault, bot)) then
 				w = w + 1
 				bots[w] = bot
 			end
@@ -655,9 +674,10 @@ local function update_list(self, vault, list, config)
 	local read_group = list.read_group
 	local last_written = list.last_written
 	local write_group = math.ceil(last_written / group_size)
+	local check_ttl = list.pass % config.ttl_check_passes == 0
 	
 	while budget >= 1 do
-		local first, last = compact_group(self, vault, bots, read_group, write_group, group_size)
+		local first, last = compact_group(self, vault, bots, read_group, write_group, group_size, check_ttl)
 
 		local info = groups[read_group]
 		groups[read_group] = nil
@@ -695,6 +715,8 @@ local function update_list(self, vault, list, config)
 			read_group = 0
 			write_group = 0
 			last_written = 0
+			list.pass = list.pass + 1
+			check_ttl = list.pass % config.ttl_check_passes == 0
 		end
 	end
 	
@@ -706,7 +728,9 @@ end
 
 -- every list updates a share of its groups per tick, so each group is updated once per update_period
 ---@param vault Vault
-function BotMovement:update(vault)
+---@param tick MapTick
+function BotMovement:update(vault, tick)
+	cur_tick = tick
 	update_list(self, vault, self["fulgoran-destroyer"], CONFIG["fulgoran-destroyer"])
 	update_list(self, vault, self["fulgoran-distractor"], CONFIG["fulgoran-distractor"])
 	update_list(self, vault, self["fulgoran-defender"], CONFIG["fulgoran-defender"])
@@ -760,6 +784,7 @@ function BotMovement:create_waypoints(vault_entity)
 	
 	local surface = vault_entity.surface
 	local vault_pos = vault_entity.position
+	self.shaft_center = { x = const.VAULT_SHAFT_CENTER.x + vault_pos.x, y = const.VAULT_SHAFT_CENTER.y + vault_pos.y }
 	
 	local center_count = 2
 	local inner_count = 14

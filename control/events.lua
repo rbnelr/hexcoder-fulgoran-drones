@@ -215,7 +215,7 @@ local function on_tick(event)
 			end
 			spawning.update_emerging(vault)
 			
-			vault.bot_movement:update(vault)
+			vault.bot_movement:update(vault, cur_tick)
 		else
 			vault:end_wave(true) -- true: actually make wave inactive
 			
