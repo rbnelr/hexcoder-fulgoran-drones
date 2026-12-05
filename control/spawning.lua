@@ -358,7 +358,6 @@ function spawning.on_trigger_created_entity(event)
 	local source = event.source
 	-- we are not actually being told the projectile, which makes things harder as I can't associate an id with the spawned bot
 	if bot.type == "combat-robot" and source and source.valid and source.name == const.VAULT_NAME then
-		init()
 		
 		-- bot apparently gets combat_robot_owner = vault by default, because I set its source to it
 		

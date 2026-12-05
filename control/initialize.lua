@@ -28,7 +28,7 @@ local movement = require("control.bot_movement")
 ---
 ---@field friend_end_tick integer? -- end of the running cease fire window (disable_on_damage)
 ---@field cease_fire_next_tick integer? -- the next cease fire window starts no earlier
----@field cease_fire_pending true? -- a building was disabled during the cooldown, start a window once it ends
+---@field cease_fire_pending boolean? -- a building was disabled during the cooldown, start a window once it ends
 ---@field fake_surfaces FakeSurfaces? -- original_mapgen
 ---@field settings_changed boolean?
 ---@field highest_quality_unlocked integer -- 1-5
@@ -53,9 +53,7 @@ local function get_startup_settings()
 	return copy
 end
 
--- 'somewhat lazy' init ideally called in every handler, intentionally global
--- used during dev, but manually resetting via ctrl+alt on load makes this obsolete
--- TODO: remove init() calls everywhere?
+-- intentionally global, sets up storage and the drone force, which event handlers rely on
 ---@param convert_scrap boolean? -- first init only: convert vault island scrap to the inf scrap setting and respawn missing vaults (slow, fake fulgora)
 --                                  default true (on_init, lazy calls), false when only the mod version or vault radius changed (migrate)
 function init(convert_scrap)
@@ -127,7 +125,8 @@ end
 -- leaves the world as if the mod did not exist (also the uninstall), except the dead-<bot> wrecks (deleted with their prototypes on removal)
 ---@param convert_scrap boolean? -- infinite-scrap -> scrap (uninstall, inf scrap setting changed)
 ---@param reason string? -- logged, from describe_config_changes
-local function reset(convert_scrap, reason)
+---@param keep_force boolean? -- migrate: keep the drone force, init() runs in the same tick
+local function reset(convert_scrap, reason, keep_force)
 	if const.DEBUG then
 		log(dbg_print("Doing mod reset"..(reason and (": "..reason) or "")))
 	end
@@ -175,7 +174,12 @@ local function reset(convert_scrap, reason)
 	end
 	
 	local drone_force = game.forces[const.DRONE_FORCE]
-	if drone_force then
+	if drone_force and keep_force then
+		-- merge_forces only removes the force at the end of the tick, so init() in the same tick would find it and not create it again
+		-- its drones are destroyed above, only a cease fire window cut short by the reset needs undoing
+		drone_force.set_cease_fire("player", false)
+		drone_force.set_friend("player", false)
+	elseif drone_force then
 		-- can't delete forces directly (?), I guess this means that spawned bots now belong to the player until they timeout
 		-- force still exists until next tick or so, may crash if calling init after this but not every tick!
 		game.merge_forces(drone_force, game.forces["player"])
@@ -191,7 +195,7 @@ end
 ---@param convert_scrap boolean -- only when the scrap type changes, skips the slow fake fulgora otherwise
 ---@param reason string? -- logged
 local function migrate(convert_scrap, reason)
-	reset(convert_scrap, reason)
+	reset(convert_scrap, reason, true)
 	init(convert_scrap)
 end
 

@@ -22,7 +22,6 @@ local VIS_RADIUS_TINT_FILL = {VIS_RADIUS_TINT[1]*0.1,VIS_RADIUS_TINT[2]*0.1,VIS_
 -- Show vault radius on hover
 ---@param player LuaPlayer
 function gui.update_viz(player)
-	init()
 	
 	script.register_on_object_destroyed(player)
 	
@@ -575,7 +574,6 @@ function gui.on_pin_input(event)
 	local player = game.get_player(event.player_index) ---@cast player -nil
 	local selected = player.selected
 	if not (selected and selected.valid and selected.name == const.VAULT_NAME) then return end
-	init()
 	local vault = get_or_init_vault(selected)
 
 	local window, pinned_vault = get_pinned(player)

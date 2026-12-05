@@ -198,7 +198,6 @@ end
 
 ---@param event EventData.on_entity_damaged
 function dmg.on_entity_damaged(event)
-	init()
 	--game.print("on_entity_damaged: ".. serpent.line(event))
 	
 	local force = event.force
@@ -223,7 +222,6 @@ end
 
 ---@param e LuaEntity
 function dmg.on_entity_event(e)
-	init()
 	dmg.restore_building(e.unit_number, e, nil, false) -- false: prototype default, Vault:update_targets makes it military near vaults
 end
 

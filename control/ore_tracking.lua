@@ -199,7 +199,6 @@ if const.INF_SCRAP_ENABLED then
 	function ore.on_resource_depleted(event)
 		local ore = event.entity
 		if ore.name ~= "infinite-scrap" then return end
-		init()
 
 		--assert(ore.amount <= get_inf_scrap_minimum(ore.initial_amount))
 
@@ -292,7 +291,6 @@ else
 	function ore.on_resource_depleted(event)
 		local ore = event.entity
 		if ore.name ~= "scrap" then return end
-		init()
 
 		--if const.DEBUG then
 		--	game.print(const.PRINT_PREFIX.."on_resource_depleted ".. serpent.line{ore})

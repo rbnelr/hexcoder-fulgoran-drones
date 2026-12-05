@@ -42,14 +42,12 @@ local deathrattles = { ---@type function(EventData.on_object_destroyed)[]
 local function on_object_destroyed(event)
 	local handler = deathrattles[event.type]
 	if handler ~= nil then
-		init()
 		handler(event)
 	end
 end
 
 ---@param event EventData.on_built_entity|EventData.on_robot_built_entity|EventData.on_space_platform_built_entity|EventData.script_raised_built|EventData.script_raised_revive|EventData.on_entity_cloned
 local function on_entity_create(event)
-	init()
 	local entity = event.entity or event.destination --[[@as LuaEntity]] ---@diagnostic disable-line
 	if entity.type == "simple-entity" then
 		-- can't actually be built in game, but still do generic built events
@@ -131,7 +129,6 @@ end
 ---@param event EventData.on_chunk_generated
 local function on_chunk_generated(event)
 	if event.surface.name == "fulgora" then
-		init()
 		for _,e in pairs(event.surface.find_entities_filtered{name=const.VAULT_NAME, area=event.area}) do
 			get_or_init_vault(e, "on_chunk_generated")
 		end
@@ -177,7 +174,6 @@ end
 local function on_tick(event)
 	--local prof = helpers.create_profiler()
 	--common._dev_reset()
-	init()
 	
 	if storage.settings_changed then
 		storage.settings_changed = nil
@@ -234,7 +230,6 @@ local function on_selected_entity_changed(event)
 	local selected = player.selected
 	local prev = event.last_entity
 	if (selected and selected.name == const.VAULT_NAME) or (prev and prev.name == const.VAULT_NAME) then
-		init()
 		gui.update_viz(player)
 		gui.update_info_gui(player)
 	end
@@ -244,13 +239,11 @@ end
 -- so poll for this, should be okay
 ---@param event NthTickEventData
 local function poll_viz(event)
-	init()
 	gui.update_all_viz()
 end
 -- vault gui threat counter and pinned panel closing, the rest of the gui in poll_viz
 ---@param event NthTickEventData
 local function poll_gui_fast(event)
-	init()
 	for _,player in pairs(game.connected_players) do
 		gui.update_info_gui_fast(player)
 	end
