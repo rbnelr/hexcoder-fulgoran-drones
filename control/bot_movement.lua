@@ -35,7 +35,7 @@ local C = prof and { ---@type table<string, ProfileCounter>
 local DRAW_TARGET_LINES = false
 local DRAW_WAYPOINTS = false
 
-local MAX_GROUPS_PER_TICK = 5 -- per type
+local MAX_GROUPS_PER_TICK = 4 -- per type
 
 ---@class BotMovement
 ---@field ["fulgoran-defender"] BotList
@@ -837,15 +837,13 @@ end
 --#endregion
 
 -- after all definitions, the callers above see the wrappers through their upvalues
--- per list, group or target pick only: per bot helpers (check_and_start_returning, is_claimed, claim) would cost more in the wrapper than they do, see the counters instead
+-- per group or target pick only: per bot helpers (check_and_start_returning, is_claimed, claim) would cost more in the wrapper than they do, see the counters instead
+-- also left out, as they run several times per vault and tick and are cheap (update_list and update_returning mostly return early, BotMovement:update covers them):
+-- update_list, update_returning, merge_into_previous, should_switch_target
 -- BotMovement methods are wrapped by profiling.wrap_modules
 if prof then
-	update_list            = prof.wrap("movement/update_list", update_list)
-	update_returning       = prof.wrap("movement/update_returning", update_returning)
 	compact_group          = prof.wrap("movement/compact_group", compact_group)
-	merge_into_previous    = prof.wrap("movement/merge_into_previous", merge_into_previous)
 	update_group           = prof.wrap("movement/update_group", update_group)
-	should_switch_target   = prof.wrap("movement/should_switch_target", should_switch_target)
 	choose_next_target     = prof.wrap("movement/choose_next_target", choose_next_target)
 	pick_target            = prof.wrap("movement/pick_target", pick_target)
 	pick_waypoint          = prof.wrap("movement/pick_waypoint", pick_waypoint)

@@ -139,10 +139,11 @@ end
 ---@param name string
 ---@param tbl table
 ---@param sep string? -- "." (default) or ":" for classes
-function profiling.wrap_table(name, tbl, sep)
+---@param skip table<string, true>? -- keys left unwrapped
+function profiling.wrap_table(name, tbl, sep, skip)
 	sep = sep or "."
 	for key,v in pairs(tbl) do
-		if type(v) == "function" then
+		if type(v) == "function" and not (skip and skip[key]) then
 			tbl[key] = profiling.wrap(name..sep..key, v)
 		end
 	end
@@ -182,16 +183,17 @@ function profiling.wrap_script()
 end
 
 -- after all control files are required (modules are shared through the require cache)
+-- skipped: called about once per tick or more and cheaper than ~2 wrapper costs (measured 2026-12-05), the wrapper would mostly time itself
 function profiling.wrap_modules()
-	profiling.wrap_table("Vault", require("control.vault"), ":")
+	profiling.wrap_table("Vault", require("control.vault"), ":", { bots_active=true, register_target=true })
 	local ore = require("control.ore_tracking")
-	profiling.wrap_table("OreTracker", ore.OreTracker, ":")
+	profiling.wrap_table("OreTracker", ore.OreTracker, ":", { scanned_depth=true })
 	profiling.wrap_table("ore", ore)
-	profiling.wrap_table("dmg", require("control.disable_on_damage"))
-	profiling.wrap_table("BotMovement", require("control.bot_movement").BotMovement, ":")
+	profiling.wrap_table("dmg", require("control.disable_on_damage"), nil, { fix_building=true })
+	profiling.wrap_table("BotMovement", require("control.bot_movement").BotMovement, ":", { bots_active=true })
 	profiling.wrap_table("gui", require("control.gui"))
 	profiling.wrap_table("spawning", require("control.spawning"))
-	profiling.wrap_table("depth_scaling", require("control.depth_scaling"))
+	profiling.wrap_table("depth_scaling", require("control.depth_scaling"), nil, { scrap_tier=true, roll_bot_quality_from_tier=true })
 	profiling.wrap_table("dead_bots", require("control.dead_bots"))
 	profiling.wrap_table("original_mapgen", require("control.original_mapgen"))
 	profiling.wrap_table("drills_without_ore", require("control.drills_without_ore"))

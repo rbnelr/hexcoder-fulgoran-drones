@@ -333,6 +333,7 @@ function spawning.descend_bot(vault, bot)
 	local r = const.VAULT_SHAFT_RADIUS * 0.9
 	local x = math.min(math.max(pos.x - center.x, -r), r)
 	local sy = center.y + emerging_obscured_y_pos(x) + const.BOT_FLOAT_HEIGHT
+	local max_dist = 10
 	
 	vault.entity.surface.create_entity{
 		name = name,
@@ -341,6 +342,7 @@ function spawning.descend_bot(vault, bot)
 		quality = bot.quality, -- for good measure
 		--speed = myutil.vector_length(bot.get_movement()), -- not sure if this does anything
 		speed = 1/60, -- have them accelerate downwards up to DECEND_TOP_SPEEDS
+		max_range = max_dist,
 	}
 
 	bot.destroy()
