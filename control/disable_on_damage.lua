@@ -40,10 +40,10 @@ local CEASE_FIRE_COOLDOWN = 30 -- ticks from the start of one cease fire window 
 ---@param force LuaForce
 ---@param tick MapTick
 local function start_cease_fire(force, tick)
-	if prof then prof.start(P_FRIEND) end
+	--if prof then prof.start(P_FRIEND) end
 	--force.set_friend("player", true) -- set_cease_fire instead?
 	force.set_cease_fire("player", true)
-	if prof then prof.stop(P_FRIEND) end
+	--if prof then prof.stop(P_FRIEND) end
 	storage.friend_end_tick = tick + 2 -- 1 tick not enough
 	storage.cease_fire_next_tick = tick + CEASE_FIRE_COOLDOWN
 end
@@ -61,17 +61,17 @@ dmg.STATUS_LABEL = "damaged by drones" -- custom_status label, tells our disable
 ---@param force LuaForce
 function dmg.building_fully_damaged(id, e, force)
 	
-	if prof then prof.start(P_FLAGS) end
+	--if prof then prof.start(P_FLAGS) end
 	e.is_military_target = false
 	--storage.marked_military[id] = nil
 
 	e.disabled_by_script = true
-	if prof then prof.stop(P_FLAGS) prof.start(P_STATUS) end
+	--if prof then prof.stop(P_FLAGS) prof.start(P_STATUS) end
 	e.custom_status = {
 		diode=defines.entity_status_diode.red,
 		label=dmg.STATUS_LABEL
 	}
-	if prof then prof.stop(P_STATUS) end
+	--if prof then prof.stop(P_STATUS) end
 	
 	-- a running window also releases drones locked onto this building
 	if not storage.friend_end_tick then
@@ -88,7 +88,7 @@ function dmg.building_fully_damaged(id, e, force)
 	
 	local data = poll[id]
 	if not data then
-		if prof then prof.start(P_SPRITE) end
+		--if prof then prof.start(P_SPRITE) end
 		local status_icon = rendering.draw_sprite{
 			sprite = "virtual-signal/signal-explosion",
 			tint = {1.0,0.85,0,1.0},
@@ -100,7 +100,7 @@ function dmg.building_fully_damaged(id, e, force)
 			render_mode = "game",
 			only_in_alt_mode = true,
 		}
-		if prof then prof.stop(P_SPRITE) end
+		--if prof then prof.stop(P_SPRITE) end
 		
 		poll[id] = { entity = e, icon = status_icon }
 		dmg.invalidate_target_lists(id) -- target lists exclude buildings in poll_repaired

@@ -277,7 +277,7 @@ function spawning.update_emerging(vault, cur_tick)
 	local count = #queued
 	
 	if count > 0 and cur_tick >= queued[count].tick then
-		if prof then prof.start(P_SPAWN) end
+		--if prof then prof.start(P_SPAWN) end
 		local center = vault.shaft_center
 		local entity = vault.entity
 		local surface = entity.surface
@@ -329,13 +329,13 @@ function spawning.update_emerging(vault, cur_tick)
 			--local proj_id = script.register_on_object_destroyed(projectile)
 			--vault.emerging_projectiles[proj_id] = projectile
 			--table.insert(projectiles, projectile)
-			if prof then C_SPAWNED.n = C_SPAWNED.n + 1 end
+			--if prof then C_SPAWNED.n = C_SPAWNED.n + 1 end
 
 			queued[count] = nil
 
 			count = count - 1
 		until count <= 0 or cur_tick < queued[count].tick
-		if prof then prof.stop(P_SPAWN) end
+		--if prof then prof.stop(P_SPAWN) end
 	end
 	
 	

@@ -224,10 +224,10 @@ end
 ---@return integer? key
 local function pick_target(self, vault, leader_pos, allow_closest)
 	local list = vault:get_target_list()
-	if C then C.remaining.n = C.remaining.n + #list end
+	--if C then C.remaining.n = C.remaining.n + #list end
 	
 	if allow_closest then
-		if prof then prof.start(P_CLOSEST) end
+		--if prof then prof.start(P_CLOSEST) end
 		local surface = vault.entity.surface
 		-- pcall: get_closest errors on invalid entities, then rebuild the list and retry once
 		-- this does not seem to add any significant perf overhead, and even with all possible handlers, scripts can still delete entities so this could crash
@@ -235,12 +235,12 @@ local function pick_target(self, vault, leader_pos, allow_closest)
 		if not ok then
 			-- any entity in the target list is invalid, rebuild the entire list to ensure no invalid entries
 			-- after this check no targets need to be checked for valid!
-			if C then C.stale.n = C.stale.n + 1 end
+			--if C then C.stale.n = C.stale.n + 1 end
 			vault.target_list = nil
 			list = vault:get_target_list()
 			closest = surface.get_closest(leader_pos, list)
 		end
-		if prof then prof.stop(P_CLOSEST) end
+		--if prof then prof.stop(P_CLOSEST) end
 		
 		-- no targets are checked for valid or for is_military_target
 		-- all are valid due to the pcall(get_closest) check
@@ -250,10 +250,10 @@ local function pick_target(self, vault, leader_pos, allow_closest)
 		if closest then
 			local key = closest.unit_number ---@cast key -nil
 			if not is_claimed(self, key) then
-				if C then C.pick_close.n = C.pick_close.n + 1 end
+				--if C then C.pick_close.n = C.pick_close.n + 1 end
 				return closest, key
 			end
-			if C then C.claimed.n = C.claimed.n + 1 end
+			--if C then C.claimed.n = C.claimed.n + 1 end
 		end
 	end
 
@@ -346,7 +346,7 @@ local function choose_next_target(self, vault, config, leader_pos, allow_closest
 	if config.follow and math.random() < config.follow then
 		local destroyer, key = pick_destroyer(self, leader_pos)
 		if destroyer then
-			if C then C.pick_follow.n = C.pick_follow.n + 1 end
+			--if C then C.pick_follow.n = C.pick_follow.n + 1 end
 			return destroyer, "follow", key
 		end
 	end
@@ -358,7 +358,7 @@ local function choose_next_target(self, vault, config, leader_pos, allow_closest
 		local target, key = pick_target(self, vault, leader_pos, allow_closest)
 		if target then return target, "building", key end
 		-- no target or all claimed: waypoint instead of swarming the remaining targets
-		if C then C.pick_rejected.n = C.pick_rejected.n + 1 end
+		--if C then C.pick_rejected.n = C.pick_rejected.n + 1 end
 	else
 		waypoints, waypoints_pos = self.inner_waypoints, self.inner_waypoints_pos
 	end
@@ -424,7 +424,7 @@ function BotMovement:register_new_bot(vault, bot)
 
 		info = { target=nil, kind=nil, size=config.group_sizes[math.random(config.group_sizes_count)] }
 		groups[group_idx] = info
-		if C then C.new_groups.n = C.new_groups.n + 1 end
+		--if C then C.new_groups.n = C.new_groups.n + 1 end
 	end
 	---@cast info -nil
 
@@ -475,7 +475,7 @@ local function check_and_start_returning(self, vault, bot)
 	list.bots[count] = bot
 	list.expiry[count] = cur_tick + ttl
 	bot.combat_robot_owner = vault.entity
-	if C then C.returning.n = C.returning.n + 1 end
+	--if C then C.returning.n = C.returning.n + 1 end
 	return true
 end
 
@@ -524,7 +524,7 @@ local function update_returning(self, vault)
 			-- out of time = would expire before the next update
 			if time_left <= RETURN_UPDATE_PERIOD + 1 or radius_fraction < time_passed_fraction then
 				spawning.descend_bot(vault, bot)
-				if C then C.descended.n = C.descended.n + 1 end
+				--if C then C.descended.n = C.descended.n + 1 end
 			else
 				write = write + 1
 				bots[write] = bot
@@ -634,10 +634,10 @@ local function update_group(self, vault, bots, config, info, first, last)
 
 		if new_target ~= target then
 			info.target = new_target
-			if C then
-				C.switches.n = C.switches.n + 1
-				C.owner_writes.n = C.owner_writes.n + (last - first + 1)
-			end
+			--if C then
+				--C.switches.n = C.switches.n + 1
+				--C.owner_writes.n = C.owner_writes.n + (last - first + 1)
+			--end
 
 			for i=first,last do -- all alive bots
 				bots[i].combat_robot_owner = new_target
@@ -668,7 +668,7 @@ local function update_list(self, vault, list, config)
 	
 	local budget = list.update_budget
 	budget = budget + math.min(MAX_GROUPS_PER_TICK, num_groups / config.update_period)
-	if C and num_groups / config.update_period > MAX_GROUPS_PER_TICK then C.capped.n = C.capped.n + 1 end
+	--if C and num_groups / config.update_period > MAX_GROUPS_PER_TICK then C.capped.n = C.capped.n + 1 end
 	
 	local read_group = list.read_group
 	local last_written = list.last_written
@@ -681,16 +681,16 @@ local function update_list(self, vault, list, config)
 		local info = groups[read_group]
 		groups[read_group] = nil
 		read_group = read_group + 1
-		if C then C.group_updates.n = C.group_updates.n + 1 end
+		--if C then C.group_updates.n = C.group_updates.n + 1 end
 
 		if first then ---@cast last -nil
-			if C then C.bots.n = C.bots.n + (last - first + 1) end
+			--if C then C.bots.n = C.bots.n + (last - first + 1) end
 			local merged_last = merge_into_previous(bots, groups, write_group, group_size, last_written, first, last)
 			if merged_last then
-				if C then
-					C.merged.n = C.merged.n + 1
-					C.owner_writes.n = C.owner_writes.n + (last - first + 1)
-				end
+				--if C then
+					--C.merged.n = C.merged.n + 1
+					--C.owner_writes.n = C.owner_writes.n + (last - first + 1)
+				--end
 				last_written = merged_last
 				info.key = nil -- releases its claim
 			else
@@ -702,7 +702,7 @@ local function update_list(self, vault, list, config)
 				last_written = last
 			end
 		else
-			if C then C.dead_groups.n = C.dead_groups.n + 1 end
+			--if C then C.dead_groups.n = C.dead_groups.n + 1 end
 			info.key = nil -- all bots dead or returning, releases its claim
 		end
 		
