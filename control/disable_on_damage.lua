@@ -6,7 +6,9 @@
 -- entities take damage up to 1 HP on_entity_damaged set it back to 1 so it can't die
 -- then building_fully_damaged sets disabled_by_script, a custom status, alt-mode icon, stops attack via is_military_target=false,
 --   and the entity is added to storage.poll_repaired
--- drones keep shooting a target after it stops being military, so the drone force is friends with "player" for 2 ticks
+-- drones keep shooting a target after it stops being military, so the drone force has cease fire with "player" for 2 ticks
+--   at most one window per CEASE_FIRE_COOLDOWN, disables in between get one window when it ends (each window pauses all drones)
+--   shots at an already disabled building only reset its HP to 1
 --   A horrible HACK, but seems to be working perfectly against all expectations, (it's not even visible?)
 -- Repair has no event, so on_tick polls REPAIR_POLL_LIMIT entries of poll_repaired per tick:
 --   HP > 1: military again (attackable while still disabled)
@@ -24,20 +26,34 @@ local dmg = {}
 local prof = const.PROFILE and require("control.profiling") or nil
 local P_FLAGS  = prof and prof.section("dmg.building_fully_damaged: is_military_target + disabled_by_script") --[[@as ProfileEntry]]
 local P_STATUS = prof and prof.section("dmg.building_fully_damaged: custom_status") --[[@as ProfileEntry]]
-local P_FRIEND = prof and prof.section("dmg.building_fully_damaged: set_friend") --[[@as ProfileEntry]]
+local P_FRIEND = prof and prof.section("dmg.start_cease_fire: set_cease_fire") --[[@as ProfileEntry]]
 local P_SPRITE = prof and prof.section("dmg.building_fully_damaged: draw_sprite") --[[@as ProfileEntry]]
 
 ---@type fun(id:unit_number)
 dmg.invalidate_target_lists = nil -- HACK: actually in vault
 
 local RESTORED_HP = 2.0/3 -- 2/3 is where HP bar becomes green
+local CEASE_FIRE_COOLDOWN = 30 -- ticks from the start of one cease fire window to the next
+
+-- workaround to stop drones getting stuck attacking a disabled target: drone force stops attacking "player" for 2 ticks
+-- (cease fire toggles cost about half of set_friend, measured 2026-12-05)
+---@param force LuaForce
+---@param tick MapTick
+local function start_cease_fire(force, tick)
+	if prof then prof.start(P_FRIEND) end
+	--force.set_friend("player", true) -- set_cease_fire instead?
+	force.set_cease_fire("player", true)
+	if prof then prof.stop(P_FRIEND) end
+	storage.friend_end_tick = tick + 2 -- 1 tick not enough
+	storage.cease_fire_next_tick = tick + CEASE_FIRE_COOLDOWN
+end
 dmg.STATUS_LABEL = "damaged by drones" -- custom_status label, tells our disabled buildings apart (reset() checks it too)
 
 -- TODO: LuaEntity.protected is this relevant? "Automated weapons won't target protected entities."
 -- currently setting is_military_target=false to avoid drones from keeping to shoot things
 -- should test if protected (new sometime in 2.1) would do the same thing
 -- if so set is_military_target around vaults, then do protected when things are disabled
--- if we are lucky that may also stop drones from shooting, unlike is_military_target=false, which needs set_friend hack
+-- if we are lucky that may also stop drones from shooting, unlike is_military_target=false, which needs the cease fire hack
 
 -- fully damaged -> disable, show status and make non military to stop attacks
 ---@param id unit_number
@@ -57,12 +73,15 @@ function dmg.building_fully_damaged(id, e, force)
 	}
 	if prof then prof.stop(P_STATUS) end
 	
-	-- workaround to stop drones getting stuck attacking this target
-	-- make drone force non-hostile
-	if prof then prof.start(P_FRIEND) end
-	force.set_friend("player", true) -- set_cease_fire instead?
-	if prof then prof.stop(P_FRIEND) end
-	storage.friend_end_tick = game.tick + 2 -- 1 tick not enough
+	-- a running window also releases drones locked onto this building
+	if not storage.friend_end_tick then
+		local tick = game.tick
+		if tick >= (storage.cease_fire_next_tick or 0) then
+			start_cease_fire(force, tick)
+		else
+			storage.cease_fire_pending = true
+		end
+	end
 	
 	-- start polling disabled building for repairs due to lack of on_entity_repaired API
 	local poll = storage.poll_repaired
@@ -187,6 +206,11 @@ function dmg.on_entity_damaged(event)
 	if not (e and e.valid) then return end
 	local id = e.unit_number ---@cast id -nil
 	if force and force.name == const.DRONE_FORCE then
+		-- already disabled and not attackable: a drone still locked onto it, released by the next cease fire window
+		if storage.poll_repaired[id] and not e.is_military_target then
+			e.health = 1
+			return
+		end
 		dmg.building_fully_damaged(id, e, force)
 		e.health = 1 -- hp was <=1, setting it to 1 cancels building being killed
 		-- if we want buildings to be disabled at >0 HP already, should use individual thresholds in on_entity_damaged filter
@@ -207,8 +231,11 @@ end
 function dmg.on_tick(event)
 	-- reset drone hostility (workaround)
 	if storage.friend_end_tick ~= nil and event.tick >= storage.friend_end_tick then
-		game.forces[const.DRONE_FORCE].set_friend("player", false)
+		game.forces[const.DRONE_FORCE].set_cease_fire("player", false)
 		storage.friend_end_tick = nil
+	elseif storage.cease_fire_pending and event.tick >= storage.cease_fire_next_tick then
+		storage.cease_fire_pending = nil
+		start_cease_fire(game.forces[const.DRONE_FORCE], event.tick)
 	end
 	
 	local id = storage.poll_prev

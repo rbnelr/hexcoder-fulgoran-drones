@@ -26,7 +26,9 @@ local movement = require("control.bot_movement")
 ---
 ---@field render_objs table<player_index, LuaRenderObject[]>
 ---
----@field friend_end_tick integer?
+---@field friend_end_tick integer? -- end of the running cease fire window (disable_on_damage)
+---@field cease_fire_next_tick integer? -- the next cease fire window starts no earlier
+---@field cease_fire_pending true? -- a building was disabled during the cooldown, start a window once it ends
 ---@field fake_surfaces FakeSurfaces? -- original_mapgen
 ---@field settings_changed boolean?
 ---@field highest_quality_unlocked integer -- 1-5
