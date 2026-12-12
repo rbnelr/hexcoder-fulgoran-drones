@@ -52,7 +52,7 @@ common.INF_SCRAP_DEPLETION_TO_MINING = 1 / INF_SCRAP_PROTO.infinite_depletion_re
 
 common.WAVE_MIN_TIME = 10/60 -- allow for endless waves, 10 sec ensure mining rate is accurate
 -- size multiplier limits, apply to variation*mining rate multiplier, applies to bot counts which depend on depth
-common.WAVE_MIN_SIZE = 0.1 -- ~2.25 defenders, ~0.75 distractors for automatic waves
+common.WAVE_MIN_SIZE = 0.1 -- ~2.4 defenders, ~0.23 distractors at depth 0 for automatic waves
 
 common.WAVE_MAX_SIZE = 20 -- Max bot counts end up at around 1000, which run reasonably fast
 
@@ -79,9 +79,9 @@ common.DEPTH_FREQ_CURVE = {{depth=0, val=0.5}, {depth=1, val=4}}
 common.BOT_COUNTS_CURVE = {
 	-- avoid code deriving bot counts from ratios, but still choose to specify them as ratio*total_count/threat here for now
 	-- be careful that bot counts don't lower with depth, like we want destroyers to slowly get more common at higher depth, but defenders should not decrease
-	["fulgoran-defender"  ] = {{depth=0, val=0.75*30/ 1}, {depth=0.3, val=0.60*50/ 1}, {depth=0.7, val=0.30*125/1 }, {depth=1, val=0.20*250/ 1}},
-	["fulgoran-distractor"] = {{depth=0, val=0.25*30/ 7}, {depth=0.3, val=0.30*50/ 7}, {depth=0.7, val=0.45*125/7 }, {depth=1, val=0.40*250/ 7}},
-	["fulgoran-destroyer" ] = {{depth=0, val=0.00*30/10}, {depth=0.3, val=0.10*50/10}, {depth=0.7, val=0.25*125/10}, {depth=1, val=0.40*250/10}},
+	["fulgoran-defender"  ] = {{depth=0, val=0.60* 40/ 1}, {depth=0.3, val=0.50* 55/ 1}, {depth=0.7, val=0.30*125/ 1}, {depth=1, val=0.20*250/ 1}},
+	["fulgoran-distractor"] = {{depth=0, val=0.40* 40/ 7}, {depth=0.3, val=0.40* 55/ 7}, {depth=0.7, val=0.45*125/ 7}, {depth=1, val=0.35*250/ 7}},
+	["fulgoran-destroyer" ] = {{depth=0, val=0.00* 40/10}, {depth=0.3, val=0.10* 55/10}, {depth=0.7, val=0.25*125/10}, {depth=1, val=0.45*250/10}},
 }
 
 -- bot resistances are "rock-paper-scissors", so it's hard to say, but "threat" is the approximate HP and DPS of drones

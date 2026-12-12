@@ -50,6 +50,7 @@ function spawning.roll_bot_counts(wave_size, depth, variation_range, rnd)
 	end
 	return counts, threat
 end
+
 ---@param wave_size number multiplier
 ---@param depth number
 ---@return table<string, number> counts

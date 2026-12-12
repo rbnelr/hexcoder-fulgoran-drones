@@ -76,7 +76,7 @@ end
 
 local QUALITIES = { "normal", "uncommon", "rare", "epic", "legendary" }
 
--- quality roll models to compare against (release_plan.md 3.3 / 2.7), effect q: 1 == +100%
+-- quality roll models to compare against (design_notes.md 4, release_plan.md test pass), effect q: 1 == +100%
 -- chained: step k succeeds with min(q * 0.1^(k-1), 1)
 local function expected_chained(q)
 	local p, reach = {0,0,0,0,0}, 1

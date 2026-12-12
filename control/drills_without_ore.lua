@@ -1,7 +1,7 @@
 local const = require("const")
 
 -- The "drills without ore" setting (const.ALLOW_DRILLS_WITHOUT_ORE) turns require_resources_to_place off for all solid drills (prototypes/misc.lua),
--- this keeps vanilla behaviour away from vaults (release_plan 2.3): a drill or drill ghost built by a player
+-- this keeps vanilla behaviour away from vaults (design_notes.md decisions): a drill or drill ghost built by a player
 -- with no minable resource in its mining area and no vault within the defense radius is removed again
 -- the placement preview stays green everywhere (the price of the global flag)
 -- handlers are registered in control/events.lua (one handler per event per mod, on_built_entity is shared with on_entity_create)
