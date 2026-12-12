@@ -114,7 +114,7 @@ end
 --end
 
 ---@param center MapPosition.struct
----@param radius MapPosition.struct -- x/y radii
+---@param radius MapPosition.struct x/y radii
 ---@return MapPosition.struct
 function myutil.random_in_ellipse(center, radius)
 	local r = math.sqrt(math.random())
@@ -124,7 +124,7 @@ function myutil.random_in_ellipse(center, radius)
 	         y = center.y + radius.y*r * math.sin(theta) }
 end
 ---@param center MapPosition.struct
----@param radius MapPosition.struct -- x/y radii
+---@param radius MapPosition.struct x/y radii
 ---@return MapPosition.struct
 function myutil.random_in_ellipse_center_bias(center, radius)
 	local r = math.random()
@@ -157,8 +157,8 @@ end
 ---@param center MapPosition
 ---@param radius number
 ---@param min_radius number
----@param circum_t number -- [0,1) but looping
----@param rad_t number -- [0,1)
+---@param circum_t number [0,1) but looping
+---@param rad_t number [0,1)
 function myutil.coords_to_circle(center, radius, min_radius, circum_t, rad_t)
 	local radius_range = radius - min_radius
 	local r = radius_range * rad_t + min_radius
@@ -253,14 +253,14 @@ end
 
 -- iteration state of a staggered poll, kept in storage (plain table, starts as {})
 ---@class StaggerTickState
----@field prev_key any? -- key of the last polled item, next() continues from here
----@field amount number? -- fractional items owed, carried over between ticks
----@field count integer? -- cached table_size(items), refreshed once per pass
+---@field prev_key any? key of the last polled item, next() continues from here
+---@field amount number? fractional items owed, carried over between ticks
+---@field count integer? cached table_size(items), refreshed once per pass
 
 ---@generic K, V
 ---@param state StaggerTickState
 ---@param items table<K, V>
----@param period integer -- ticks per full pass over items
+---@param period integer ticks per full pass over items
 ---@param func fun(key: K, item: V)
 ---@return boolean restarted
 function myutil.stagger_tick(state, items, period, func)

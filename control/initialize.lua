@@ -9,12 +9,12 @@ local original_mapgen = require("control.original_mapgen")
 local dead_bots = require("control.dead_bots")
 local movement = require("control.bot_movement")
 
----@class obj_id : integer -- register_on_object_destroyed-based id
+---@class obj_id : integer register_on_object_destroyed-based id
 
 ---@class ModStorage
----@field vaults table<obj_id, Vault> -- all registed vaults, should be all since init() and chunkgen register them as soon as they appear
----@field poll_vaults StaggerTickState -- stagger_tick state for vaults
----@field active_vaults table<obj_id, Vault> -- waves with active waves only
+---@field vaults table<obj_id, Vault> all registered vaults, should be all since init() and chunkgen register them as soon as they appear
+---@field poll_vaults StaggerTickState stagger_tick state for vaults
+---@field active_vaults table<obj_id, Vault> vaults with active waves only
 ---@field target_vaults TargetVaultLookup
 ---
 ---@field update_drill_connections table<chunk_key, BoundingBox>
@@ -25,16 +25,16 @@ local movement = require("control.bot_movement")
 ---@field poll_decay PollDecay?
 ---
 ---@field render_objs table<player_index, LuaRenderObject[]>
----@field vault_windows table<player_index, table<VaultWindowKind, VaultWindow>> -- open vault windows (gui), no entry without one
+---@field vault_windows table<player_index, table<VaultWindowKind, VaultWindow>> open vault windows (gui), no entry without one
 ---
----@field friend_end_tick integer? -- end of the running cease fire window (disable_on_damage)
----@field cease_fire_next_tick integer? -- the next cease fire window starts no earlier
----@field cease_fire_pending boolean? -- a building was disabled during the cooldown, start a window once it ends
----@field fake_surfaces FakeSurfaces? -- original_mapgen
+---@field friend_end_tick integer? end of the running cease fire window (disable_on_damage)
+---@field cease_fire_next_tick integer? the next cease fire window starts no earlier
+---@field cease_fire_pending boolean? a building was disabled during the cooldown, start a window once it ends
+---@field fake_surfaces FakeSurfaces? original_mapgen
 ---@field settings_changed boolean?
----@field highest_quality_unlocked integer -- 1-5
+---@field highest_quality_unlocked integer 1-5
 ---
----@field startup_settings table<string, any> -- copy of our startup settings at the last init/on_configuration_changed, see get_startup_settings
+---@field startup_settings table<string, any> copy of our startup settings at the last init/on_configuration_changed, see get_startup_settings
 
 -- mod lifecycle handlers (registered in control/events.lua), the global init() is defined here too
 -- not named init because of the global function (file was init.lua)
@@ -55,8 +55,8 @@ local function get_startup_settings()
 end
 
 -- intentionally global, sets up storage and the drone force, which event handlers rely on
----@param convert_scrap boolean? -- first init only: convert vault island scrap to the inf scrap setting and respawn missing vaults (slow, fake fulgora)
---                                  default true (on_init, lazy calls), false when only the mod version or vault radius changed (migrate)
+---@param convert_scrap boolean? first init only: convert vault island scrap to the inf scrap setting and respawn missing vaults (slow, fake fulgora)
+--                                  default true (on_init), false when only the mod version or vault radius changed (migrate)
 function init(convert_scrap)
 	local s = storage
 	local init = next(s) == nil
@@ -75,7 +75,7 @@ function init(convert_scrap)
 	if game.forces[const.DRONE_FORCE] == nil then
 		local force = game.create_force(const.DRONE_FORCE)
 		force.custom_color = {230,50,255} -- now tinting individually via actual graphic tints
-		-- TODO: can give force robot livetime bonus
+		-- TODO: can give force robot lifetime bonus
 	end
 	
 	if init then
@@ -114,10 +114,10 @@ function init(convert_scrap)
 	end
 end
 
--- safely clear mod storage and reset all game state for dev purposes or deinstalling mod
+-- safely clear mod storage and reset all game state for dev purposes or uninstalling the mod
 -- manually delete our entities (hidden waypoints, drones) (not needed for uninstall, could be slow)
 -- reset local_effect.quality on drills around mods (important since that would get stuck otherwise)
--- clear this mods LuaRendering and remove guis
+-- clear this mod's LuaRendering and remove guis
 -- delete drone force (would keep existing)
 -- delete fake surface (would keep existing)
 -- reset buildings disabled by drones, important or else disabled machines would get stuck
@@ -125,9 +125,9 @@ end
 -- storage forgets about vaults, but they will be found and initialized again by init()
 --  (and restored to identical state other than the active wave and rnd)
 -- leaves the world as if the mod did not exist (also the uninstall), except the dead-<bot> wrecks (deleted with their prototypes on removal)
----@param convert_scrap boolean? -- infinite-scrap -> scrap (uninstall, inf scrap setting changed)
----@param reason string? -- logged, from describe_config_changes
----@param keep_force boolean? -- migrate: keep the drone force, init() runs in the same tick
+---@param convert_scrap boolean? infinite-scrap -> scrap (uninstall, inf scrap setting changed)
+---@param reason string? logged, from describe_config_changes
+---@param keep_force boolean? migrate: keep the drone force, init() runs in the same tick
 local function reset(convert_scrap, reason, keep_force)
 	if const.DEBUG then
 		log(dbg_print("Doing mod reset"..(reason and (": "..reason) or "")))
@@ -182,8 +182,9 @@ local function reset(convert_scrap, reason, keep_force)
 		drone_force.set_cease_fire("player", false)
 		drone_force.set_friend("player", false)
 	elseif drone_force then
-		-- can't delete forces directly (?), I guess this means that spawned bots now belong to the player until they timeout
+		-- can't delete forces directly (?), I guess this means that spawned bots would now belong to the player
 		-- force still exists until next tick or so, may crash if calling init after this but not every tick!
+		-- fixed by keep_force=true in migrate
 		game.merge_forces(drone_force, game.forces["player"])
 	end
 	
@@ -193,9 +194,9 @@ local function reset(convert_scrap, reason, keep_force)
 	storage = {}
 end
 
--- what a mod update or an important startup setting change needs, no real migrations yet
----@param convert_scrap boolean -- only when the scrap type changes, skips the slow fake fulgora otherwise
----@param reason string? -- logged
+-- simply reset+init, no real migrations yet
+---@param convert_scrap boolean only when the scrap type changes, skips the slow fake fulgora otherwise
+---@param reason string? logged
 local function migrate(convert_scrap, reason)
 	reset(convert_scrap, reason, true)
 	init(convert_scrap)
@@ -244,8 +245,7 @@ function initialize.on_configuration_changed(data)
 		-- installing on existing save does on_init then on_configuration_changed (with mod_startup_settings_changed=true!)
 		-- do not reset+init again!
 		if mod_change and mod_change.old_version == nil then return end
-
-		-- reset + init, kinda works, but may be arkward
+		
 		-- scrap only converted when the inf scrap setting changed (also for saves without startup_settings: everything counts as changed)
 		migrate(inf_scrap_changed, reason)
 		return

@@ -13,28 +13,27 @@ local movement = require("control.bot_movement")
 ---@field entity LuaEntity
 ---
 ---@field scrap_tracker OreTracker
----@field targets table<unit_number, LuaEntity> -- all target buildings in radius, incl. disabled ones
----@field target_list LuaEntity[]? -- cached enabled targets list for bot movement (array for get_closest and random picks), lazily built, =nil to invalidate
----@field mining_drills table<unit_number, LuaEntity> -- drills in radius, ore is only scanned while there are any
+---@field targets table<unit_number, LuaEntity> all target buildings in radius, incl. disabled ones
+---@field target_list LuaEntity[]? cached enabled targets list for bot movement (array for get_closest and random picks), lazily built, =nil to invalidate
+---@field mining_drills table<unit_number, LuaEntity> drills in radius, ore is only scanned while there are any
 ---
 --- Waves
----@field cur_rnd number? -- roll the same size/freq variations until wave actually starts, then reset
+---@field cur_rnd number? roll the same size/freq variations until wave actually starts, then reset
 ---@field cur_rnd2 number?
----@field testing boolean? -- set by /vaults-test wave: no automatic waves, waves (counts, durations, size/freq, drone lifetime) without random variation
----@field wave_timer_start MapTick -- vault init or last wave start (we can't default to 0 or first wave never starts), independent of active/prev_wave (wave infos may be nil)
+---@field testing boolean? set by /vaults-test wave: no automatic waves, waves (counts, durations, size/freq, drone lifetime) without random variation
+---@field wave_timer_start MapTick vault init or last wave start (we can't default to 0 or first wave never starts), independent of active/prev_wave (wave infos may be nil)
 ---@field active_wave WaveInfo?
 ---@field prev_wave WaveInfo?
 ---
--- TODO: track sorted into buckets by tick or sort list?
 -- Bots that are spawning or already active (wave may overlap, mixed from all waves)
----@field emerging_queued Emerging[] -- queued spawns (sorted in reverse order)
+---@field emerging_queued Emerging[] queued spawns (sorted in reverse order)
 -----@field emerging_projectiles table<integer, LuaEntity> -- emerging bots (projectiles that appear like bots that rise out of the vault)
 ---@field emerging_projectiles_last_until MapTick
 --- active bots are in bot_movement's lists (BotMovement:for_each_bot)
 --- descending bots (projectiles) are currently not tracked and wave counts as inactive if only descending bots remain
 ---
----@field bot_movement BotMovement -- active bots, claims and waypoints
----@field shaft_center MapPosition -- world position of the shaft center (const.VAULT_SHAFT_CENTER), drones emerge and descend there
+---@field bot_movement BotMovement active bots, claims and waypoints
+---@field shaft_center MapPosition world position of the shaft center (const.VAULT_SHAFT_CENTER), drones emerge and descend there
 
 ---@class (exact) WaveInfo
 ---@field start_tick MapTick
@@ -42,16 +41,16 @@ local movement = require("control.bot_movement")
 ---@field size number?
 ---@field freq number?
 ---@field threat number?
----@field bot_quality_tier number? -- 0-(MAX_BOT_QUALITY-1)
+---@field bot_quality_tier number? 0-(MAX_BOT_QUALITY-1)
 ---@field bot_types table<string, integer>
 ---@field bot_qualities table<string, integer>
 
 ---@class (exact) Emerging
 --@field id integer
----@field tick integer -- spawn projectile on future tick
----@field name string -- emerging projectile name
+---@field tick integer spawn projectile on future tick
+---@field name string emerging projectile name
 ---@field quality string
----@field final_pos MapPosition -- position once reached the top
+---@field final_pos MapPosition position once reached the top
 
 ---@alias VaultSet table<obj_id, Vault>
 ---@alias TargetVaultLookup table<unit_number, VaultSet>
@@ -73,9 +72,9 @@ function get_vault(entity)
 	return vault, id
 end
 
--- global for now, because lua makes circular ref hard, files we require here can't this file
+-- global for now, because lua makes circular ref hard, files we require here can't require this file
 ---@param entity LuaEntity
----@param source_event? string -- if not on_chunk_generated, may have been mined before
+---@param source_event? string if not on_chunk_generated, may have been mined before
 ---@return Vault
 function get_or_init_vault(entity, source_event)
 	assert(entity.name == const.VAULT_NAME)
@@ -107,7 +106,7 @@ function get_or_init_vault(entity, source_event)
 	entity.destructible = false -- can't damage
 	
 	-- snap to grid (but manually because engine assumes everything is odd number of tiles????)
-	-- so we can comfortably build around it and are guaranteed to get full covereage with big mining drills
+	-- so we can comfortably build around it and are guaranteed to get full coverage with big mining drills
 	-- (13x13 coverage gives 4 past drill edge, and vault is now exactly 14x8)
 	local pos = entity.position
 	pos.x = math.floor(pos.x+0.5) -- even width, center on integer (odd would be: math.floor(pos.x)+0.5)
@@ -135,7 +134,7 @@ function get_or_init_vault(entity, source_event)
 	return vault
 end
 
--- currently only get called by on_object_destroyed
+-- currently only gets called by on_object_destroyed
 -- so either from editor or script vault entity destroy, or if surface is destroyed
 -- we don't need to bother to end_wave or destroy bots as long as either are safe
 function Vault:on_destroyed()
@@ -143,7 +142,7 @@ function Vault:on_destroyed()
 	
 	self.bot_movement:delete_waypoints()
 
-	self:update_alert(game.tick)
+	--self:update_alert(game.tick)
 
 	if self.entity and self.entity.valid then
 		self.entity.destroy()
@@ -164,7 +163,7 @@ end
 ---@param cur_tick MapTick
 ---@return boolean
 function Vault:bots_active(cur_tick)
-	-- ignoring decending projectiles for now
+	-- ignoring descending projectiles for now
 	return self.entity.valid and (
 		cur_tick < self.emerging_projectiles_last_until or
 		--next(self.emerging_projectiles) or
@@ -172,19 +171,17 @@ function Vault:bots_active(cur_tick)
 		self.bot_movement:bots_active()
 	) and true or false
 end
--- offially start wave and spawn it with given parameters
+-- officially start wave and spawn it with given parameters
 -- either called automatically by update_waves or forced by console command
 -- nil parameters default to what update_waves would do now (size/freq from should_spawn_wave with the current rnd, depth from the tracker, quality tier from depth)
----@param size? number -- multiplier on the depth bot counts
+---@param size? number multiplier on the depth bot counts
 ---@param freq? number
----@param bot_quality_tier? number -- 0-(MAX_BOT_QUALITY-1)
----@param depth? number -- 0-1, for bot counts and default quality tier
+---@param bot_quality_tier? number 0-(MAX_BOT_QUALITY-1)
+---@param depth? number 0-1, for bot counts and default quality tier
 ---@return WaveInfo
 function Vault:start_wave(size, freq, bot_quality_tier, depth)
 	-- end active wave if still active
 	self:end_wave()
-
-	-- TODO: update_targets here?
 
 	if depth == nil then
 		local _
@@ -234,7 +231,7 @@ function Vault:update_waves()
 	-- so current or prev wave counts start_tick is counted for mining rate
 	-- if mining rate high enough or settings aggressive enough and bots still active waves will overlap
 	-- existing bots will remain and eventually die or return while new ones emerge
-	-- new wave start will counts as new wave for gui and for should_spawn_wave logic
+	-- new wave start counts as new wave for gui and for should_spawn_wave logic
 	--if self:bots_active() then return end
 	
 	-- scan every poll while mining is possible (drills now or at the last scan, see OreTracker:scan_if_needed), keeps depth current for drill quality
@@ -255,11 +252,11 @@ function Vault:update_waves()
 	end
 end
 
--- offially end wave and optionally kill existing bots
+-- officially end wave and optionally kill existing bots
 -- does not make the vault inactive if bots are still active (if not on_tick does this)
 -- clears prev_wave or makes active_wave the prev_wave
 ---@param kill_bots boolean?
----@param repair_buildings boolean? -- heal all targets in radius to full HP and enable the ones drones disabled (for testing)
+---@param repair_buildings boolean? heal all targets in radius to full HP and enable the ones drones disabled (for testing)
 function Vault:end_wave(kill_bots, repair_buildings)
 	local cur_tick = game.tick
 	
@@ -300,19 +297,17 @@ function Vault:end_wave(kill_bots, repair_buildings)
 		storage.active_vaults[self.id] = nil
 	end
 	
-	self:update_alert(cur_tick)
+	--self:update_alert(cur_tick)
 end
 
 -- OreTracker:find_current_mining_rate_and_depth with this vault's position, radius and drills (scans if needed)
----@return number mining_rate -- per minute
----@return number depth -- 0-1
+---@return number mining_rate per minute
+---@return number depth 0-1
 function Vault:find_current_mining_rate_and_depth()
 	local e = self.entity
 	return self.scrap_tracker:find_current_mining_rate_and_depth(e.surface, e.position, const.VAULT_DEFENSE_RADIUS, self:has_drills())
 end
 
--- do alerts not stay until deleted?
--- if so need to refresh via this
 ---@param cur_tick MapTick
 function Vault:update_alert(cur_tick)
 	local bots_active = self:bots_active(cur_tick)
@@ -339,9 +334,10 @@ function Vault:update_alert(cur_tick)
 				}, true)
 		end
 	else
-		if self.entity.valid then
-			game.forces["player"].remove_alert{entity=self.entity}
-		end
+		-- alerts actually disappear on their own (after 10 seconds), should probably match that instead of removing them immediately
+		--if self.entity.valid then
+		--	game.forces["player"].remove_alert{entity=self.entity}
+		--end
 	end
 end
 
@@ -430,7 +426,7 @@ function Vault:update_targets()
 	local changed = false
 	
 	-- technically we scan for center of entity, not bounding box, which is probably fine
-	-- but for drills that means it you can technically have drill that mines ore inside the radius, while itself being outside
+	-- but for drills that means you can technically have drill that mines ore inside the radius, while itself being outside
 	-- TODO: could handle this, (count it in mining_drills, and potentially even making it a target) but this really shouldn't happen in gameplay
 	for _,entity in pairs(self.entity.surface.find_entities_filtered{
 			position=self.entity.position, radius=const.VAULT_DEFENSE_RADIUS, type=const.TARGETS }) do

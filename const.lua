@@ -41,6 +41,7 @@ const.ORE_POLL_PERIOD = 60*10
 const.GUI_UPDATE_PERIOD = 30
 const.GUI_FAST_UPDATE_PERIOD = 4
 const.DRILL_CONNECTION_UPDATE_PERIOD = 5*60 -- also does fake surface cleanup
+const.ALERT_UPDATE_PERIOD = 6*60 -- custom alerts expire after ~600 ticks, refresh within that period
 const.REPAIR_POLL_LIMIT = 5 -- max per tick
 
 ----

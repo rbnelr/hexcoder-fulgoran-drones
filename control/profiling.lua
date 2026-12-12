@@ -12,7 +12,7 @@ local const = require("const")
 local profiling = {}
 
 ---@class ProfileEntry
----@field total LuaProfiler -- stopped between calls, restart() continues without resetting
+---@field total LuaProfiler stopped between calls, restart() continues without resetting
 ---@field calls integer
 ---@field depth integer
 
@@ -138,8 +138,8 @@ end
 -- replaces every function field of tbl (methods too, instances look them up through __index)
 ---@param name string
 ---@param tbl table
----@param sep string? -- "." (default) or ":" for classes
----@param skip table<string, true>? -- keys left unwrapped
+---@param sep string? "." (default) or ":" for classes
+---@param skip table<string, true>? keys left unwrapped
 function profiling.wrap_table(name, tbl, sep, skip)
 	sep = sep or "."
 	for key,v in pairs(tbl) do

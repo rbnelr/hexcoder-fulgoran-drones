@@ -127,7 +127,7 @@ end
 ---@param id unit_number
 ---@param e LuaEntity?
 ---@param data Damaged?
----@param is_military_target boolean? -- true: attackable (repaired near a vault), false/nil: prototype default (turrets military, drills etc. not)
+---@param is_military_target boolean? true: attackable (repaired near a vault), false/nil: prototype default (turrets military, drills etc. not)
 function dmg.restore_building(id, e, data, is_military_target)
 	if e and e.valid then
 		assert(e.surface.name == "fulgora")
@@ -167,7 +167,9 @@ function dmg.repair_and_restore_building(id, e)
 	end
 end
 
--- fix stuck disabled_by_script or icons, probably happening only during development
+-- fix stuck disabled_by_script or icons
+-- Probably only needed temporarily during development
+-- TODO: should probably stop calling this
 ---@param id unit_number
 ---@param e LuaEntity
 function dmg.fix_building(id, e)
@@ -176,16 +178,17 @@ function dmg.fix_building(id, e)
 		dmg.restore_building(id, e, data, false) -- TODO: Should this be true, not false?
 	end
 end
-function dmg.fix_all_icons()
-	for _,r in pairs(rendering.get_all_objects(const.MOD_NAME)) do
-		if r.type == "sprite" and r.sprite == "virtual-signal/signal-explosion" then
-			local e = r.target.type == "entity" and r.target.entity ---@cast e LuaEntity
-			if not (e.valid and e.disabled_by_script) then
-				r.destroy()
-			end
-		end
-	end
-end
+-- Probably only needed temporarily during development, this was super slow
+--function dmg.fix_all_icons()
+--	for _,r in pairs(rendering.get_all_objects(const.MOD_NAME)) do
+--		if r.type == "sprite" and r.sprite == "virtual-signal/signal-explosion" then
+--			local e = r.target.type == "entity" and r.target.entity ---@cast e LuaEntity
+--			if not (e.valid and e.disabled_by_script) then
+--				r.destroy()
+--			end
+--		end
+--	end
+--end
 
 dmg.filter_targets = {}
 dmg.filter_targets_on_dmg = {}
@@ -248,7 +251,7 @@ function dmg.on_tick(event)
 		if e.valid then
 			--if e.health >= e.max_health*RESTORED_HP then
 			if e.get_health_ratio() >= RESTORED_HP then
-				-- apparently deleting is safe with next() iteration, not sure if also if inserting inbetween
+				-- apparently deleting is safe with next() iteration, not sure if also if inserting in between
 				-- but worst case next returns nil, which restarts iteration(?)
 				dmg.restore_building(id, e, data, true) -- this has to be the actual LuaEntity, not a new one!
 			elseif e.health > 1 then -- TODO: could use 1% or 5% HP instead of 1, would remove an API call (use get_health_ratio)

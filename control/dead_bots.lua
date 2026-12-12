@@ -256,7 +256,6 @@ if const.HARVESTABLE_BOTS then
 	function dead_bots.on_create_remnant(event)
 		local surface = game.get_surface(event.surface_index)
 		if surface and surface.name == "fulgora" then
-			--init()
 			dead_bots.add_dead_bot_resource(surface, event.target_position --[[@as MapPosition]], event.effect_id, 1)
 			-- could selectively spawn normal corpse here, but not needed right now
 		end
@@ -269,7 +268,6 @@ if const.HARVESTABLE_BOTS then
 	function dead_bots.on_bot_died_trigger(event)
 		local surface = game.get_surface(event.surface_index)
 		if surface and surface.name == "fulgora" then
-			--init()
 			local bot = event.source_entity -- is source_entity always the same as target_entity?
 			local pos = bot and bot.position or event.source_position --[[@as MapPosition]]
 			local vel = bot and bot.get_movement() or {0,0}
@@ -312,11 +310,11 @@ local DECAY_HALF_LIFE = 60*60
 
 ---@class DeadBotResource
 ---@field entity LuaEntity
----@field prev_amount integer -- since last poll (at tick if not protected)
----@field tick MapTick -- protected until tick or tick of last check
+---@field prev_amount integer since last poll (at tick if not protected)
+---@field tick MapTick protected until tick or tick of last check
 
 ---@class PollDecay
----@field resources table<integer, DeadBotResource> -- array with holes
+---@field resources table<integer, DeadBotResource> array with holes
 ---@field poll StaggerTickState
 
 ---@param resource LuaEntity

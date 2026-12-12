@@ -483,7 +483,7 @@ local function total(counts)
 end
 
 ---@param chest LuaEntity
----@return CompiledLogisticFilter[] -- ammo requests of a requester chest, empty for other chests
+---@return CompiledLogisticFilter[] # ammo requests of a requester chest, empty for other chests
 local function ammo_requests(chest)
 	local point = chest.type == "logistic-container" and chest.get_logistic_point(defines.logistic_member_index.logistic_container)
 	local requests = {}
@@ -500,8 +500,8 @@ end
 -- one guess from the floor ratio, then one correction through (restore=1, ore depth=0) and the measured point
 ---@param surface LuaSurface
 ---@param vault Vault
----@param depth number -- progression 0-1
----@param guess number? -- restore fraction from a previous run at this depth
+---@param depth number progression 0-1
+---@param guess number? restore fraction from a previous run at this depth
 ---@return number restore, number actual_depth, number ore_depth
 local function set_depth(surface, vault, depth, guess)
 	local target = depth_scaling.depth_for_progression(depth)
@@ -532,22 +532,22 @@ local WAVE_TAG_KEYS = { threat=true, depth=true, quality=true, tech=true }
 
 ---@class WaveTestSite
 ---@field vault Vault
----@field entity LuaEntity -- vault ruin
+---@field entity LuaEntity vault ruin
 ---@field name string?
 ---@field pos MapPosition
----@field base_step integer -- ladder step of the base threat (at research level 2)
----@field fixed_depth number? -- from the tag, else from the research level
----@field current_depth number -- the vault's depth at test start, used when research stays unchanged
+---@field base_step integer ladder step of the base threat (at research level 2)
+---@field fixed_depth number? from the tag, else from the research level
+---@field current_depth number the vault's depth at test start, used when research stays unchanged
 ---@field fixed_tier number?
 ---@field tag_tech number?
 ---@field output_chests LuaEntity[]
 ---@field ammo_chests LuaEntity[]
 ---@field accumulators LuaEntity[]
----@field steam_tanks LuaEntity[] -- storage tanks with steam (or empty) at test start, refilled with 500 degree steam
+---@field steam_tanks LuaEntity[] storage tanks with steam (or empty) at test start, refilled with 500 degree steam
 ---@field belts LuaEntity[]
 ---@field inserters LuaEntity[]
----@field restore_for_depth table<number, number> -- depth -> restore fraction found by set_depth
----@field r table? -- state of the current run
+---@field restore_for_depth table<number, number> depth -> restore fraction found by set_depth
+---@field r table? state of the current run
 
 -- per site setup: config from its test tag (tag tech ignored with several sites), chests and entities in its radius
 ---@param player LuaPlayer
@@ -779,8 +779,8 @@ local PROFILE_DEFAULTS = "techs=6 depth=60 sizes=100,300,1000 day=0" -- the same
 -- profile mode: same runs and site resets, but no event hooks, baseline or results, only a check for the end of each wave every PROFILE_POLL ticks;
 --  game speed profile.speed meanwhile (back to 1 at the end), profiler reset at the start and report written at the end
 ---@param player LuaPlayer
----@param entities LuaEntity[] -- vault ruins
----@param cmd table<string, string> -- command key=value options
+---@param entities LuaEntity[] vault ruins
+---@param cmd table<string, string> command key=value options
 ---@param profile {speed: number}?
 ---@return TestUpdate
 local function wave_test(player, entities, cmd, profile)
@@ -882,7 +882,7 @@ local function wave_test(player, entities, cmd, profile)
 
 	-- damage, hits and kills on drones per cause (turret name and target filter) and drone type, misses have no event
 	---@param event EventData.on_entity_damaged|EventData.on_entity_died
-	---@param st table -- stat of the damaged drone
+	---@param st table stat of the damaged drone
 	local function vs_drone(event, st)
 		local site = entity_site[event.entity.unit_number]
 		if not (site and site.r) then return nil end
@@ -914,9 +914,9 @@ local function wave_test(player, entities, cmd, profile)
 		if ts.has_start then rec.shots_with_start = rec.shots_with_start + 1 end
 	end
 	---@param event EventData.on_entity_damaged
-	---@param site WaveTestSite -- site of the damaged drone
-	---@param cs table -- stat of the turret
-	---@param st table -- stat of the damaged drone
+	---@param site WaveTestSite site of the damaged drone
+	---@param cs table stat of the turret
+	---@param st table stat of the damaged drone
 	local function tesla_hit(event, site, cs, st)
 		local rec = site.r.tesla[cs.key]
 		if rec == nil then
@@ -1353,7 +1353,7 @@ end
 
 -- the hovered vault, or with "all" first every vault with a "test" map tag on fulgora (all in parallel, all runs into one file)
 ---@param player LuaPlayer
----@param args any[] -- "all" (optional), then key=value options
+---@param args any[] "all" (optional), then key=value options
 ---@param profile {speed: number}?
 ---@return TestUpdate?
 local function wave_command(player, args, profile)

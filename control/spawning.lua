@@ -2,7 +2,6 @@ local const = require("const")
 local common = require("control.common")
 local depth_scaling = require("control.depth_scaling")
 local myutil = require("lib.myutil")
-local round = myutil.round
 
 -- functions take the vault instead of being Vault methods, so this file doesn't require control.vault (vault.lua requires it)
 local spawning = {}
@@ -10,9 +9,12 @@ local spawning = {}
 -- const.PROFILE only: sections inside update_emerging
 local prof = const.PROFILE and require("control.profiling") or nil
 local P_SPAWN   = prof and prof.section("spawning.update_emerging: spawn projectiles") --[[@as ProfileEntry]]
-local P_SCAN    = prof and prof.section("spawning.update_emerging: valid scan") --[[@as ProfileEntry]]
 local C_SPAWNED = prof and prof.counter("spawning.update_emerging: projectiles spawned") --[[@as ProfileCounter]]
-local C_SCANNED = prof and prof.counter("spawning.update_emerging: projectiles scanned") --[[@as ProfileCounter]]
+
+-- TODO: max active bot count per vault? (delay spawns once reached? or just skip spawns so we don't lengthen the wave?)
+-- currently max wave size spawns around 1000 bots, if they are not killed that's a lot
+-- our movement code limits the update rate, so perf is ok
+-- but once they get too dense the engine actually slows down (probably due to N^2 seperation force checks?)
 
 --#region wave spawn logic (wave size, frequency and depth-scaled bot counts and spawn timings)
 
@@ -27,7 +29,7 @@ end
 ---@param wave_size number multiplier
 ---@param depth number
 ---@param variation_range number
----@param rnd number? -- 0-1, 0.5 = plain rounding without variation
+---@param rnd number? 0-1, 0.5 = plain rounding without variation
 ---@return table<string, integer> counts
 ---@return number threat
 function spawning.roll_bot_counts(wave_size, depth, variation_range, rnd)
@@ -42,7 +44,7 @@ function spawning.roll_bot_counts(wave_size, depth, variation_range, rnd)
 		-- TODO: take into account bot quality scaling?
 		threat = threat + count * common.THREAT_PER_BOT[type]
 	end
-	if threat == 0 then -- avoid 0 bot waves incase they are even possible
+	if threat == 0 then -- avoid 0 bot waves in case they are even possible
 		counts["fulgoran-defender"] = 1
 		threat = threat + 1 * common.THREAT_PER_BOT["fulgoran-defender"]
 	end
@@ -101,8 +103,8 @@ end
 ---@param vault Vault
 ---@param size number
 ---@param freq number
----@param bot_quality_tier number -- 0-(MAX_BOT_QUALITY-1)
----@param depth number -- 0-1
+---@param bot_quality_tier number 0-(MAX_BOT_QUALITY-1)
+---@param depth number 0-1
 ---@return WaveInfo wave
 function spawning.spawn_wave_bots(vault, size, freq, bot_quality_tier, depth)
 
@@ -134,7 +136,7 @@ function spawning.spawn_wave_bots(vault, size, freq, bot_quality_tier, depth)
 	}
 	
 	-- distractors spawn first, other types delayed
-	-- TODO: more dynamic spawn timing, instead of uniform, clustered (bursts), and maybe traling off at end
+	-- TODO: more dynamic spawn timing, instead of uniform, clustered (bursts), and maybe trailing off at end
 	-- TODO: 15, 9, 10 seconds made sense at the start, but with large sizes there's probably too much of a stretch in time with just defenders spawning
 	-- address this in spawn timing rewrite
 	queue_spawn_drones(vault, wave, "fulgoran-defender", bot_quality_tier, n1, delay+1.5, 15*dur1)
@@ -192,7 +194,7 @@ function spawning.should_spawn_wave(vault, early_out)
 	
 	-- exp=0.5: at 4x the mining rate: 2x as often and 2x as big, at 9x the rate 3x as often
 	-- meaning the number of bots over time is proportional to mining rate
-	-- could increase so size and frequency would be exponential to mining rate
+	-- 1.1 now increases the size and frequency exponentially to mining rate
 	local freq_exp = 1.1 -- was 0.5
 	local size_exp = 1.1 -- was 0.5
 	
@@ -267,7 +269,7 @@ local function emerging_obscured_y_pos(x)
 end
 
 -- emerging bots: spawn projectile that looks like bot mostly hidden behind the vault's front wall
--- once the projectile hits the spot it ws aiming at, it spawns the real bot
+-- once the projectile hits the spot it was aiming at, it spawns the real bot
 -- TODO: projectile and or particles and bots have actual z axis, do we need to fake z via y here?
 ---@param vault Vault
 ---@param cur_tick MapTick
@@ -322,7 +324,7 @@ function spawning.update_emerging(vault, cur_tick)
 				
 				speed = top_speed, -- speed up to EMERGE_TOP_SPEEDS (hopefully with turn speed increasing so that most of the turning is at the end)
 				max_range = max_dist, -- avoid circling forever if made to turn
-			} ---@cast projectile - nil
+			}
 			--projectile.speed = 0
 			projectile.orientation = 0
 			
@@ -343,7 +345,7 @@ function spawning.update_emerging(vault, cur_tick)
 	end
 	
 	
-	-- TODO: optimize this, don't run it every tick, either just clear in on_trigger_created_entity, or that + a fallback run occasionally?
+	-- optimize this, don't run it every tick, either just clear in on_trigger_created_entity, or that + a fallback run occasionally?
 	--- can't actually do this in on_trigger_created_entity, without also getting id via register_on_object_destroyed?
 	-- clear them here instead of in on_trigger_created_entity to handle deleted before it finishes?
 	--if (cur_tick % 10) == 0 then -- makes bots_active() wrong for a few ticks
@@ -380,7 +382,7 @@ function spawning.descend_bot(vault, bot)
 		force = const.DRONE_FORCE,
 		quality = bot.quality, -- for good measure
 		--speed = myutil.vector_length(bot.get_movement()), -- not sure if this does anything
-		speed = 1/60, -- have them accelerate downwards up to DECEND_TOP_SPEEDS
+		speed = 1/60, -- have them accelerate downwards up to DESCEND_TOP_SPEEDS
 		max_range = max_dist,
 	}
 

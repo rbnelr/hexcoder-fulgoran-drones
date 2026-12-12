@@ -47,22 +47,22 @@ local FINITE_FLOOR_RATIO = common.INF_SCRAP_MIN_RATIO
 -- vault.scrap_tracker always exists and is scanned on vault registration (depth for all vaults, waves happen without drills too)
 -- per-tile amounts are only kept while drills are around (memory), on_drill_built() takes a new baseline
 ---@class OreTracker
----@field amounts table<tile_key, number>? -- amount at last scan, only while drills are around
----@field initial_amounts table<tile_key, number>? -- finite only: initial amount of all tiles seen, incl. mined out ones, kept while idle
----@field remaining number -- drainable amount left (current minus minimum)
----@field drainable number -- initially drainable (initial minus minimum), summed per tile
----@field initial_total number? -- finite only: actual initial amount, incl. mined out tiles (drainable stops at the 20% floor, confusing in the gui)
----@field amount_total number? -- finite only: actual current amount
----@field mined number -- mining rate since tick (drain, but adjusted when yield <100%)
----@field mined_reset_tick MapTick -- last reset_mined() (wave start) or creation
----@field scan_tick MapTick -- last scan(), reset_mined() skips its scan if already scanned this tick
+---@field amounts table<tile_key, number>? amount at last scan, only while drills are around
+---@field initial_amounts table<tile_key, number>? finite only: initial amount of all tiles seen, incl. mined out ones, kept while idle
+---@field remaining number drainable amount left (current minus minimum)
+---@field drainable number initially drainable (initial minus minimum), summed per tile
+---@field initial_total number? finite only: actual initial amount, incl. mined out tiles (drainable stops at the 20% floor, confusing in the gui)
+---@field amount_total number? finite only: actual current amount
+---@field mined number mining rate since tick (drain, but adjusted when yield <100%)
+---@field mined_reset_tick MapTick last reset_mined() (wave start) or creation
+---@field scan_tick MapTick last scan(), reset_mined() skips its scan if already scanned this tick
 local OreTracker = {}
 OreTracker.__index = OreTracker
 ore.OreTracker = OreTracker
 
 -- scans right away
 -- finite tiles take their current amount as initial, fine for vaults registered after init (never mined, drills register nearby vaults before mining)
----@param vault Vault -- its scrap_tracker is not set yet
+---@param vault Vault its scrap_tracker is not set yet
 ---@param source_event string?
 ---@return OreTracker
 function OreTracker.new(vault, source_event)
@@ -144,8 +144,8 @@ end
 ---@param position MapPosition
 ---@param radius number
 ---@param has_drills boolean
----@return number mining_rate -- per minute
----@return number depth -- 0-1
+---@return number mining_rate per minute
+---@return number depth 0-1
 function OreTracker:find_current_mining_rate_and_depth(surface, position, radius, has_drills)
 	self:scan_if_needed(surface, position, radius, has_drills)
 	return self:mining_rate(), calc_depth(self.remaining, self.drainable)
@@ -321,7 +321,7 @@ end
 -- other vaults (cloned, moved): the original ore at their position belongs to something else, so use what we know:
 --  inf: initial_amount of each tile, finite: tracker initials (incl. mined out tiles), else the current amount
 ---@param vault Vault
----@param tracker OreTracker? -- the vault's tracker, nil while it is created
+---@param tracker OreTracker? the vault's tracker, nil while it is created
 ---@return table<tile_key, number>
 local function find_initial_amounts(vault, tracker)
 	local e = vault.entity
@@ -372,7 +372,7 @@ end
 -- note: for infinite ores, the yield % depends on the "normal" amount as defined in the ore prototype
 --       and the actual minimum depends on the initial amount
 ---@param vault Vault
----@param restore number -- 0-1
+---@param restore number 0-1
 local function restore_scrap_near_vault(vault, restore)
 	local surface = vault.entity.surface
 	for key, initial in pairs(find_initial_amounts(vault, vault.scrap_tracker)) do
@@ -408,9 +408,9 @@ end
 -- TODO: add parameter (and mod setting) to override richness, so that time to reach say, 20% of scrap can be adjusted for finite ores (max quality at 20%?)
 --       and for inf ores, the richness would increase the normal amount such that
 ---@param surface LuaSurface
----@param where Vault|"all" -- "all": every vault ruin on surface (slow, one fake fulgora request per vault)
----@param restore number? -- fraction of the initial amount, 0-1 (infinite clamps to its minimum, finite to 1), nil: no restore
----@param convert boolean -- convert scrap of the other type to the inf scrap setting first
+---@param where Vault|"all" "all": every vault ruin on surface (slow, one fake fulgora request per vault)
+---@param restore number? fraction of the initial amount, 0-1 (infinite clamps to its minimum, finite to 1), nil: no restore
+---@param convert boolean convert scrap of the other type to the inf scrap setting first
 function ore.change_ore(surface, where, restore, convert)
 	local radius = const.VAULT_DEFENSE_RADIUS
 

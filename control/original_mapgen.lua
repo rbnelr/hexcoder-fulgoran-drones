@@ -33,7 +33,7 @@ local function delete_surface_now(fake_surface)
 	game.delete_surface(fake_surface)
 end
 
----@param name string -- fake surface name, or the real surface name (auto prefixed)
+---@param name string fake surface name, or the real surface name (auto prefixed)
 function original_mapgen.delete_fake_surface(name)
 	if string.sub(name, 1, #FAKE_PREFIX) ~= FAKE_PREFIX then
 		name = FAKE_PREFIX..name
@@ -214,8 +214,8 @@ end
 -- can be slow, should be avoided in regular modded playthrough
 -- the fake surface is only created if there is at least one chunk (fulgora may exist without generated chunks yet, e.g. fulgora start during init)
 ---@param real_surface LuaSurface
----@param chunks ChunkPosition[] -- original_mapgen.vault_island_chunks / original_mapgen.chunks_in_radius / original_mapgen.all_chunks
----@return LuaSurface? fake_surface -- nil if there are no chunks to generate
+---@param chunks ChunkPosition[] original_mapgen.vault_island_chunks / original_mapgen.chunks_in_radius / original_mapgen.all_chunks
+---@return LuaSurface? fake_surface nil if there are no chunks to generate
 function original_mapgen.recreate_initial_surface_and_load_chunks(real_surface, chunks)
 	--game.print("regenerating fulgora entities, please be patient...") obviously this won't be seen until this is done
 
@@ -239,7 +239,7 @@ end
 -- add or remove infinite-scrap in the surface autoplace settings, only affects chunks generated later
 -- data stage does this for the planet, but an existing surface keeps the settings it was created with
 ---@param surface LuaSurface
----@param enabled boolean? -- default const.INF_SCRAP_ENABLED, false for uninstall
+---@param enabled boolean? default const.INF_SCRAP_ENABLED, false for uninstall
 function original_mapgen.update_autoplace_settings(surface, enabled)
 	if enabled == nil then enabled = const.INF_SCRAP_ENABLED end
 	local mgs = surface.map_gen_settings
@@ -259,7 +259,7 @@ end
 ---@param old_ore LuaEntity?
 ---@param position MapPosition
 ---@param to "scrap"|"infinite-scrap"
----@param initial number? -- infinite only
+---@param initial number? infinite only
 ---@param amount number
 local function replace_ore(surface, old_ore, position, to, initial, amount)
 	if old_ore then
@@ -293,7 +293,7 @@ end
 -- ore trackers need no reset, amounts stay the same (or get raised to the infinite minimum, which does not count as mined)
 -- one find on fake fulgora and one mask query, measured ~2.5x faster than per chunk
 ---@param surface LuaSurface
----@param fake_surface LuaSurface -- with the chunks generated
+---@param fake_surface LuaSurface with the chunks generated
 ---@param to "scrap"|"infinite-scrap"
 ---@param where MapPosition|"all"
 ---@param radius? number
@@ -352,8 +352,8 @@ end
 -- true if fake fulgora has a vault ruin at this position (from mapgen, or respawned from fake fulgora)
 -- false for vaults placed elsewhere (cloned, moved), the original ore at their position belongs to something else
 -- vaults slightly shifted to snap them to grid will detect correctly and vaults manually placed by the player in editor mode on a scrap island center likely will too
----@param fake_surface LuaSurface? -- with the vault's chunk generated (chunks_in_radius includes it), nil: no generated chunks
----@param position MapPosition -- vault position
+---@param fake_surface LuaSurface? with the vault's chunk generated (chunks_in_radius includes it), nil: no generated chunks
+---@param position MapPosition vault position
 ---@return boolean
 function original_mapgen.is_original_vault(fake_surface, position)
 	return fake_surface ~= nil and fake_surface.find_entity(const.VAULT_NAME, position) ~= nil
@@ -367,7 +367,7 @@ end
 ---@param where MapPosition|"all"
 ---@param radius number?
 ---@return integer converted
----@return table<tile_key, number> initials -- infinite-scrap -> scrap only: initial_amount of the converted tiles, for the finite tracker
+---@return table<tile_key, number> initials infinite-scrap -> scrap only: initial_amount of the converted tiles, for the finite tracker
 function original_mapgen.convert_scrap_in_place(surface, to, where, radius)
 	local from = to == "infinite-scrap" and "scrap" or "infinite-scrap"
 	local old_ores = where == "all" and

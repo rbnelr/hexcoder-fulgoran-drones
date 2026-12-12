@@ -10,7 +10,7 @@ local movement = {}
 -- (the report lists counters as sums, divide by the calls of the matching timed line for averages)
 local prof = const.PROFILE and require("control.profiling") or nil
 local P_CLOSEST     = prof and prof.section("movement/pick_target: get_closest") --[[@as ProfileEntry]]
-local C = prof and { ---@type table<string, ProfileCounter>
+local C = prof and { ---@type table<string, ProfileCounter>?
 	capped         = prof.counter("movement/update_list: capped calls (more groups due than MAX_GROUPS_PER_TICK)"),
 	group_updates  = prof.counter("movement/update_list: group updates"),
 	bots           = prof.counter("movement/update_list: alive bots (per group update, after compaction)"),
@@ -52,11 +52,11 @@ local MAX_GROUPS_PER_TICK = 4 -- per type
 
 ---@class BotList
 ---@field read_group integer
----@field last_written integer -- index of the last bot written in the current pass (the next group starts at the next stride)
+---@field last_written integer index of the last bot written in the current pass (the next group starts at the next stride)
 ---@field update_budget number
----@field count integer -- index of last bot in bots
----@field pass integer? -- completed passes over the list, time_to_live is checked every ttl_check_passes-th pass (not in the returning list)
----@field expiry table<integer, MapTick>? -- returning list only: tick each bot expires, same index as bots
+---@field count integer index of last bot in bots
+---@field pass integer? completed passes over the list, time_to_live is checked every ttl_check_passes-th pass (not in the returning list)
+---@field expiry table<integer, MapTick>? returning list only: tick each bot expires, same index as bots
 --- list of bots grouped by group_size (array but with nil holes to pad to groups)
 ---@field bots table<integer, LuaEntity?>
 --- per group (0-based group index, same as in bots)
@@ -67,21 +67,21 @@ local MAX_GROUPS_PER_TICK = 4 -- per type
 ---@class BotGroupInfo
 ---@field target LuaEntity?
 ---@field kind TargetKind?
----@field size integer -- max bots in this group, rolled from group_sizes on creation
----@field key integer? -- claim key (unit_number) of the target, nil for waypoints, the vault and dead or merged groups
+---@field size integer max bots in this group, rolled from group_sizes on creation
+---@field key integer? claim key (unit_number) of the target, nil for waypoints, the vault and dead or merged groups
 
 ---@class BotTypeConfig
----@field group_size integer -- stride in bots, >= every entry of group_sizes
----@field group_sizes integer[] -- distribution of group sizes, rolled by random index
+---@field group_size integer stride in bots, >= every entry of group_sizes
+---@field group_sizes integer[] distribution of group sizes, rolled by random index
 ---@field group_sizes_count integer
----@field update_period integer -- in ticks
----@field ttl_check_passes integer -- passes between time_to_live checks, from TTL_CHECK_PERIOD
+---@field update_period integer in ticks
+---@field ttl_check_passes integer passes between time_to_live checks, from TTL_CHECK_PERIOD
 ---@field strategy "attack"|"distract"
 ---@field switch number
 ---@field switch_wp number
----@field follow_spawn number? -- chance for a new group to follow the last spawned destroyer
----@field follow number? -- chance to pick a destroyer to follow when switching targets
----@field switch_follow number? -- switch chance per update while following a destroyer
+---@field follow_spawn number? chance for a new group to follow the last spawned destroyer
+---@field follow number? chance to pick a destroyer to follow when switching targets
+---@field switch_follow number? switch chance per update while following a destroyer
 
 ---@type table<string, BotTypeConfig>
 local CONFIG = {
@@ -194,7 +194,7 @@ end
 -- waypoints and the vault fallback are not claimed (key nil)
 
 ---@param self BotMovement
----@param key integer -- unit_number
+---@param key integer unit_number
 ---@return boolean
 local function is_claimed(self, key)
 	local owner = self.claims[key]
@@ -203,7 +203,7 @@ end
 
 ---@param self BotMovement
 ---@param info BotGroupInfo
----@param key integer? -- unit_number of the new target, nil: not claimable
+---@param key integer? unit_number of the new target, nil: not claimable
 local function claim(self, info, key)
 	info.key = key
 	if key then
@@ -341,7 +341,7 @@ end
 ---@param allow_closest boolean
 ---@return LuaEntity target
 ---@return TargetKind kind
----@return integer? key -- claim key, nil for waypoints and the vault fallback
+---@return integer? key claim key, nil for waypoints and the vault fallback
 local function choose_next_target(self, vault, config, leader_pos, allow_closest)
 	if config.follow and math.random() < config.follow then
 		local destroyer, key = pick_destroyer(self, leader_pos)
@@ -377,10 +377,10 @@ end
 -- always switch from invalid or disabled targets and the vault fallback, else randomly, more likely close to the target
 ---@param config BotTypeConfig
 ---@param leader_pos MapPosition
----@param target LuaEntity? -- current target
+---@param target LuaEntity? current target
 ---@param kind TargetKind?
 ---@return boolean should_switch
----@return boolean allow_closest -- don't check closest since current target still valid
+---@return boolean allow_closest don't check closest since current target still valid
 local function should_switch_target(config, leader_pos, target, kind)
 	if not (target ~= nil and target.valid) or kind == "vault" then
 		return true, true
@@ -461,7 +461,7 @@ end
 -- bots low on time_to_live fly back to the vault: appends the bot to the returning list, the caller drops it from its group
 ---@param self BotMovement
 ---@param vault Vault
----@param bot LuaEntity -- valid
+---@param bot LuaEntity valid
 ---@return boolean started
 local function check_and_start_returning(self, vault, bot)
 	if not const.DRONES_TRY_TO_RETURN then return false end
@@ -554,8 +554,8 @@ end
 ---@param read_group integer
 ---@param write_group integer
 ---@param group_size integer
----@param check_ttl boolean -- move bots low on time_to_live to the returning list
----@return integer? first -- first alive bot after compaction or nil
+---@param check_ttl boolean move bots low on time_to_live to the returning list
+---@return integer? first first alive bot after compaction or nil
 ---@return integer? last
 local function compact_group(self, vault, bots, read_group, write_group, group_size, check_ttl)
 	local r_base = read_group*group_size
@@ -585,10 +585,10 @@ end
 ---@param groups table<integer, BotGroupInfo>
 ---@param write_group integer
 ---@param group_size integer
----@param last_written integer -- last bot of the previous group
+---@param last_written integer last bot of the previous group
 ---@param first integer
 ---@param last integer
----@return integer? last_written -- new last bot of the previous group, nil if not merged
+---@return integer? last_written new last bot of the previous group, nil if not merged
 local function merge_into_previous(bots, groups, write_group, group_size, last_written, first, last)
 	if write_group == 0 then
 		return nil

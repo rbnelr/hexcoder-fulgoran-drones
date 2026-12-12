@@ -5,7 +5,7 @@ local common = {}
 ---@type ModStorage
 storage = storage
 
--- This actually sucks becaue on_runtime_mod_setting_changed gets called for each setting changed
+-- This actually sucks because on_runtime_mod_setting_changed gets called for each setting changed
 -- so caching all settings there is questionable
 -- and updating things like update_quality_for_all_vaults is straight up a bad idea, without annoying hacks like settings_changed
 
@@ -54,10 +54,9 @@ common.WAVE_MIN_TIME = 10/60 -- allow for endless waves, 10 sec ensure mining ra
 -- size multiplier limits, apply to variation*mining rate multiplier, applies to bot counts which depend on depth
 common.WAVE_MIN_SIZE = 0.1 -- ~2.25 defenders, ~0.75 distractors for automatic waves
 
--- 20x with SPAWN_DURATION_EXP=0.3 means 8.1x spawn duration, at 15sec this is ~2min, so pushing this higher is probably a bad idea, instead decrease mining rate->size factor and increase bot counts
-common.WAVE_MAX_SIZE = 20
+common.WAVE_MAX_SIZE = 20 -- Max bot counts end up at around 1000, which run reasonably fast
 
-common.BASE_MINING_RATE = 1500 -- mining rate/min for 100% size, 1500 is ~10 big drills, mining below full speed, this can go up to 10k with a more drills and speed modules
+common.BASE_MINING_RATE = 1500 -- mining rate/min for 100% size, 1500 is ~10 big drills, mining below full speed, this can go up to 10k with more drills and speed modules
 common.BASE_FREQUENCY = 1 / 10 -- 1 wave every 10 min at BASE_MINING_RATE, more at higher depth
 
 ---@alias AnimCurve {depth:number, val:number}[]
@@ -72,12 +71,12 @@ common.SPAWN_DURATION_EXP = 0.2
 
 -- wave frequency additionally scales with depth
 ---@type AnimCurve
-common.DEPTH_FREQ_CURVE = {{depth=0, val=0.5}, {depth=1, val=4}} -- TODO: tune
+common.DEPTH_FREQ_CURVE = {{depth=0, val=0.5}, {depth=1, val=4}}
 
 -- Bot count "evolution" over depth, will still be scaled by size (based on mining rate), these numbers are at size==100%
 -- This is easier to tune than defining bot ratio curves and costs and deriving bot counts from ratio cost and size(budget) (kinda like vanilla biter spawns)
 ---@type table<string, AnimCurve>
-common.BOT_COUNTS_CURVE = { -- TODO: tune
+common.BOT_COUNTS_CURVE = {
 	-- avoid code deriving bot counts from ratios, but still choose to specify them as ratio*total_count/threat here for now
 	-- be careful that bot counts don't lower with depth, like we want destroyers to slowly get more common at higher depth, but defenders should not decrease
 	["fulgoran-defender"  ] = {{depth=0, val=0.75*30/ 1}, {depth=0.3, val=0.60*50/ 1}, {depth=0.7, val=0.30*125/1 }, {depth=1, val=0.20*250/ 1}},
@@ -88,7 +87,7 @@ common.BOT_COUNTS_CURVE = { -- TODO: tune
 -- bot resistances are "rock-paper-scissors", so it's hard to say, but "threat" is the approximate HP and DPS of drones
 -- not used to actually decide bot spawns, but BOT_COUNTS_CURVE should ideally match threat ratio for bot ratios (on average, eg. high depth wants bias towards destroyers)
 -- summed threat is displayed in gui with one threat==1%, 100% should be a wave a basic "reasonable" defense setup usually manages
-common.THREAT_PER_BOT = { -- TODO: tune
+common.THREAT_PER_BOT = {
 	["fulgoran-defender"] = 1,
 	["fulgoran-distractor"] = 7,
 	["fulgoran-destroyer"] = 10,
@@ -143,7 +142,7 @@ end
 -- update drills which touch tile at position, or in position+square radius (for vault)
 ---@param surface LuaSurface
 ---@param position MapPosition
----@param radius? number -- default to 0
+---@param radius? number default to 0
 function common.update_drill_connections_near(surface, position, radius)
 	local r = common.max_drill_radius + (radius or 0) -- square radius!
 	local area = {{position.x-r, position.y-r}, {position.x+r, position.y+r}}
@@ -155,14 +154,14 @@ function common.update_drill_connections_near(surface, position, radius)
 	end
 end
 
--- debug print that also logs, call like this so log keep the right source line ref:
+-- debug print that also logs, call like this so log keeps the right source line ref:
 -- if const.DEBUG then log(dbg_print{"mgs ", "appended", <LocalisedString>}) end  or
 -- if const.DEBUG then log(dbg_print(<LocalisedString>, sound, color)) end
 -- command feedback (one player, no log): dbg_print("...", true, nil, player)
 ---@param msg LocalisedString
 ---@param sound boolean?
 ---@param color Color?
----@param player LuaPlayer? -- print only to this player, default all players
+---@param player LuaPlayer? print only to this player, default all players
 ---@return LocalisedString
 function dbg_print(msg, sound, color, player)
 	msg = {"", const.PRINT_PREFIX, msg}

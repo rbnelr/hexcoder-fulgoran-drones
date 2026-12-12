@@ -72,16 +72,13 @@ local function on_entity_create(event)
 	end
 end
 
-local drone_filter = {}
-for name,_ in pairs(const.IS_DRONE) do
-	table.insert(drone_filter, {filter="type", type="combat-robot"})
-	table.insert(drone_filter, {filter="name", name=name})
-end
+local drone_filter = {{filter="type", type="combat-robot"}, {filter="force", force=const.DRONE_FORCE, mode="and"}}
 
 local built_filter = myutil.merge(dmg.filter_targets, {
 	{filter="type", type="simple-entity"},
 	{filter="name", name=const.VAULT_NAME, mode="and"}
 })
+
 --local died_filter = myutil.merge(dmg.filter_targets, drone_filter)
 local died_filter = dmg.filter_targets
 
@@ -112,7 +109,7 @@ local function on_entity_died(event)
 		if const.IS_TARGET[entity.type] then
 			-- TODO: why am I calling this again? I think to reset non-military state so that revived entity will actually get attacked
 			-- currently entities are prevented from dying to enemies (but player could kill them)
-			-- except Vault:update_targets handles military target state, this even might be useless
+			-- except Vault:update_targets handles military target state, this might even be useless
 			dmg.on_entity_event(entity)
 		--elseif const.IS_DRONE[entity.name] then
 		--	dead_bots.on_bot_died(event)
@@ -137,7 +134,7 @@ local function on_chunk_generated(event)
 end
 
 -- This was an attempt at preventing alerts on select entities via script, but it did not work
--- we can't disable or mute alterts per surface, only per type
+-- we can't disable or mute alerts per surface, only per type
 -- and I seem to remember the problem here was that they alerts still audibly happen, even if I make them disappear instantly
 -- TODO: maybe explore this more, ideally make a setting to disable alerts on damaged or destroyed objects near vaults (also could use this in other mods)
 -----@param event EventData.on_entity_died
@@ -171,6 +168,15 @@ end
 --end) -- can be filtered to only enemy force killing things, but my actual drone force only exists after init
 
 ---- Tick
+
+---@param id obj_id
+---@param vault Vault
+local function vault_tick(id, vault)
+	if vault.entity.valid then
+		vault:update_waves()
+	end
+end
+
 ---@param event EventData.on_tick
 local function on_tick(event)
 	--local prof = helpers.create_profiler()
@@ -188,40 +194,39 @@ local function on_tick(event)
 		dead_bots.init_decay(fulgora)
 	end
 	
-	myutil.stagger_tick(storage.poll_vaults, storage.vaults, const.ORE_POLL_PERIOD,
-		---@param id obj_id
-		---@param vault Vault
-		function(id, vault)
-			if vault.entity.valid then
-				vault:update_waves()
-			end
-		end
-	)
+	myutil.stagger_tick(storage.poll_vaults, storage.vaults, const.ORE_POLL_PERIOD, vault_tick)
 	
 	dead_bots.poll_for_decay(event)
 	
 	dmg.on_tick(event)
 	
-	local cur_tick = event.tick
-	local update_alerts = cur_tick % 30 == 0
-	
-	for id,vault in pairs(storage.active_vaults) do
-		if vault:bots_active(cur_tick) then
-			if update_alerts then
-				vault:update_alert(cur_tick)
+	local active_vaults = storage.active_vaults
+	if next(active_vaults) then
+		local cur_tick = event.tick
+
+		for id,vault in pairs(active_vaults) do
+			if vault:bots_active(cur_tick) then
+				spawning.update_emerging(vault, cur_tick)
+				
+				vault.bot_movement:update(vault, cur_tick)
+			else
+				vault:end_wave(true) -- true: actually make wave inactive
+				
+				assert(next(vault.bot_movement.waypoints) == nil)
 			end
-			spawning.update_emerging(vault, cur_tick)
-			
-			vault.bot_movement:update(vault, cur_tick)
-		else
-			vault:end_wave(true) -- true: actually make wave inactive
-			
-			assert(next(vault.bot_movement.waypoints) == nil)
 		end
 	end
 	
 	--prof.stop()
 	--game.print(prof)
+end
+
+-- refresh the wave alerts of active vaults before they expire (they disappear on their own once the bots are gone)
+---@param event NthTickEventData
+local function poll_alerts(event)
+	for _,vault in pairs(storage.active_vaults) do
+		vault:update_alert(event.tick)
+	end
 end
 
 ---- Gui + viz circle
@@ -299,6 +304,8 @@ local function register_all()
 	end)
 	
 	on_nth_tick(20*60, dead_bots.update_unlocked_qualities) -- catch research_all_technologies() etc.
+
+	on_nth_tick(const.ALERT_UPDATE_PERIOD, poll_alerts)
 	
 	if ore.debug_vis_drain then
 		on_nth_tick(1, ore.debug_vis_drain)

@@ -48,7 +48,7 @@ local depth_scaling = {}
 -- I've tested and mining drills _do no_, this means me swapping local_effect.quality every 10s with a randomly distributed number
 --  does not bias numbers downwards like I would have expected, however even if it did, at 1-10 scrap/s, every 10s would be a tiny difference
 
--- drill has max qualtiy boost = 1000 (100000%), ie. 100% legendary from regular scrap
+-- drill has max quality boost = 1000 (100000%), ie. 100% legendary from regular scrap
 local MAX_DRILL_QUALITY_BOOST = prototypes.entity["big-mining-drill"].effect_receiver.quality_limits.high
 
 -- Could add settings that change quality spread shape
@@ -168,7 +168,7 @@ function depth_scaling.roll_bot_quality_from_tier(bot_tier)
 end
 
 ---@param drill LuaEntity
----@param nearby_vaults Vault[] -- either vaults that thouch this drill or, more if using the overlapping list for all drills from one vault
+---@param nearby_vaults Vault[] either vaults that touch this drill, or more if using the overlapping list for all drills from one vault
 local function update_drill_local_quality_effect(drill, nearby_vaults)
 	local effect = drill.local_effect
 	if effect == nil then return end -- no effect receiver?

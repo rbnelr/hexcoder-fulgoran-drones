@@ -141,7 +141,7 @@ local BOT_ROW_H = GAUGE_BADGE + GAUGE_BOT_GAP
 local QUALITIES = const.QUALITY_IDS -- filled by control.common at load
 
 ---@param sprite string
----@param size integer -- px, centered in HEADER_HEIGHT
+---@param size integer px, centered in HEADER_HEIGHT
 ---@return GuiDef
 local function header_icon(sprite, size)
 	local pad = (HEADER_HEIGHT - size) / 2
@@ -380,7 +380,7 @@ end
 
 -- depth at which a tier is reached, inverse of the progression curve in depth_scaling (tier = depth^(1/curve) * (max-1))
 ---@param tier number
----@param max_quality number -- setting, 1-5
+---@param max_quality number setting, 1-5
 ---@return number? depth 0-1, nil if above the max
 local function tier_depth(tier, max_quality)
 	if max_quality <= 1 then
@@ -405,8 +405,8 @@ end
 -- tier number next to the cursor (right of it, left near the end), 1 based like the settings
 ---@param label LuaGuiElement
 ---@param x number
----@param tier number -- 0 based
----@return number left, number right -- px along the bar
+---@param tier number 0 based
+---@return number left, number right px along the bar
 local function place_tier(label, x, tier)
 	local half = GAUGE_CURSOR_W/2 + 2
 	local right = x + half + GAUGE_TIER_W <= GAUGE_WIDTH + GAUGE_OVERHANG
@@ -531,7 +531,7 @@ local PINNED_CLOSE_MARGIN = 0 -- tiles inside the screen edge, 0: closes once th
 
 ---@param player LuaPlayer
 ---@param pos MapPosition
----@param margin number -- tiles inside the screen edge
+---@param margin number tiles inside the screen edge
 ---@return boolean
 local function is_on_screen(player, pos, margin)
 	-- 32 px per tile at zoom 1, player.position is the view center (physical_position is the character)
@@ -545,7 +545,7 @@ end
 
 ---@class VaultWindow
 ---@field window LuaGuiElement
----@field refs GuiRefs -- named elements, from add_to
+---@field refs GuiRefs named elements, from add_to
 ---@field vault obj_id
 
 local WINDOW_NAMES = {hover=WINDOW_NAME, pinned=PINNED_NAME}
