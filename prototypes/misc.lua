@@ -21,7 +21,6 @@ function misc.data_updates()
 	end
 
 	-- allow all drills to be placed on spots without ore so we can actually build mining setups that catch dead bots
-	-- this may be annoying, would be great as a hotkey or at least toggable at runtime
 	if const.ALLOW_DRILLS_WITHOUT_ORE then
 		for _,drill in pairs(data.raw["mining-drill"]) do
 			if myutil.list_contains(drill.resource_categories, "basic-solid") then -- not pumpjack
@@ -48,7 +47,7 @@ function misc.data_updates()
 		scorchmark.ground_patch_render_layer = "decals"
 		scorchmark.time_before_removed = 90*60
 		scorchmark.time_before_shading_off = 45*60
-		-- rockets create them with check_buildability = true, stops the scorchmask spam
+		-- rockets create them with check_buildability = true, stops the scorchmark spam
 		-- half the vanilla collision box (small 3x3, medium 5x5), so marks can still overlap up to half and don't leave visible gaps
 		scorchmark.collision_box = {{scorchmark.collision_box[1][1] / 2, scorchmark.collision_box[1][2] / 2}, {scorchmark.collision_box[2][1] / 2, scorchmark.collision_box[2][2] / 2}}
 		scorchmark.collision_mask.not_colliding_with_itself = false
@@ -63,21 +62,6 @@ function misc.data_updates()
 		end
 		assert(found, "no "..scorchmark_name.." in "..proj_name)
 	end
-
-	-- this is what my spage rebalance mod does now
-	--for _,planet in pairs{"fulgora"} do -- {"vulcanus", "fulgora", "gleba", "aquilo"}
-	--	data:extend{{
-	--		type = "item-group",
-	--		name = planet.."-group",
-	--		localised_name = {"", {"space-location-name."..planet}},
-	--		localised_description = {"", {"space-location-description."..planet}},
-	--		icon = data.raw["planet"][planet].icon,
-	--		--order = data.raw["item-group"]["intermediate-products"].order.."-b[fulgora]",
-	--		order = data.raw["item-group"]["combat"].order.."-a[planets]",
-	--		order_in_recipe = data.raw["item-group"]["intermediate-products"].order_in_recipe,
-	--	}}
-	--end
-	--data.raw["item-subgroup"]["fulgora-processes"].group = "fulgora-group"
 end
 
 return misc

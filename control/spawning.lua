@@ -210,10 +210,14 @@ function spawning.should_spawn_wave(vault, early_out)
 	wave_size = math.max(wave_size, common.WAVE_MIN_SIZE)
 	wave_size = math.min(wave_size, common.WAVE_MAX_SIZE)
 	
-	wave_frequency = math.max(wave_frequency, 1/max_time) -- 1/max_time==min_freq could also be added instead of max'ed
+	-- maximum time (period) == min frequency
+	if max_time > 0 then -- max_time==0 => no max period (no scouting waves that spawn without mining)
+		wave_frequency = math.max(wave_frequency, 1/max_time) -- 1/max_time==min_freq could also be added instead of max'ed
+	end -- else wave_frequency can end up ==0
+	-- minimum time (period) == max frequency
 	wave_frequency = math.min(wave_frequency, 1/min_time)
 	
-	local target_period = 1/wave_frequency
+	local target_period = 1/wave_frequency -- can end up inf, this is ok
 	local eta = math.max(target_period - time_since_last, 0)
 	
 	local trigger_wave = time_since_last >= target_period

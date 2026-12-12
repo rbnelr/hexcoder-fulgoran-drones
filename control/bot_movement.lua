@@ -784,7 +784,7 @@ function BotMovement:create_waypoints(vault_entity)
 	local surface = vault_entity.surface
 	local vault_pos = vault_entity.position
 	
-	local center_count = 2
+	local center_count = 0--2
 	local inner_count = 14
 	local count = 36
 	local centerR = 2

@@ -13,7 +13,8 @@ function vault_ruin.data()
 			picture = nil,
 			hidden = true,
 			selection_priority = 1,
-			max_health = 1000000, healing_per_tick = 1000000/60,
+			max_health = 1000000, -- can't be destroyed due to entity.destructible=false in script
+			--healing_per_tick = 1000000/60,
 			collision_box = nil,
 			collision_mask = { layers = {} },
 			selection_box = {{0,0}, {0,0}},
@@ -27,7 +28,9 @@ function vault_ruin.data_updates()
 	meld(data.raw["simple-entity"][const.VAULT_NAME], {
 		selection_priority = 45, -- normal buildings are 50, ore is 40
 		minable = meld.delete(),--meld.overwrite{minable=false, mining_time=999999999},
-		max_health = 1000000, healing_per_tick = 1000000/60,
+		max_health = 1000000,
+		--max_health = meld.delete(), -- still shows 10/10 health in gui
+		--healing_per_tick = 1000000/60, -- can't be destroyed due to entity.destructible=false in script
 		loot = meld.delete(),
 		-- was {-6.88,-4}, {6.88,4} effectively (14x8)
 		-- now effectively (13x8), (a bit cleaner and) which still allows full coverage with big mining drills (but I have to snap it to grid at runtime!)

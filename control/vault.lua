@@ -103,7 +103,7 @@ function get_or_init_vault(entity, source_event)
 	
 	-- vault (simple-entity) can't actually have a force?
 	--entity.force = const.DRONE_FORCE
-	-- enemy structures cannot be mined, but decoratives like ruins can
+	-- enemy structures cannot be mined, but decoratives like ruins can be destroyed by damage
 	entity.destructible = false -- can't damage
 	
 	-- snap to grid (but manually because engine assumes everything is odd number of tiles????)

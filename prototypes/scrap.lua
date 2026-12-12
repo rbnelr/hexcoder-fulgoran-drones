@@ -13,10 +13,9 @@ function scrap.data_updates()
 		meld(table.deepcopy(data.raw["resource"]["scrap"]), {
 			name = "infinite-scrap",
 			hidden = not const.INF_SCRAP_ENABLED,
-			localised_name = {"", {"entity-name.scrap"}, " (Vault)"},
 			order = "a[scrap]-a[scrap]-b[inf-vault]",
 			--hidden = true,
-			--hidden_from_player_crafting = true,
+			--hide_from_player_crafting = true,
 			--hidden_in_factoriopedia = true,
 			--factoriopedia_alternative = "scrap",
 			icon = meld.delete(),
@@ -29,29 +28,12 @@ function scrap.data_updates()
 			-- signal for inf-scrap already shows up in drill filter
 			-- but does not show up in combinator, but drill has no "set filter" from circuit feature anyway, so that's why
 			--flags = meld.append{ "always-show" }, -- does not make signal show up in CC
-			
-			--minable = {
-			--	mining_time = 1.25, -- was 0.5
-			--	result = meld.delete(),
-			--	results = {{
-			--		type="item",
-			--		name = "scrap",
-			--		amount_min = 1,
-			--		amount_max = 4, -- avg 2.5
-			--	}}
-			--},
-			minable = {
-				-- keep the same to try and make finite and infine mining similar with the same numbers
-				mining_time = 0.5, -- was 0.5
-			},
 
 			infinite = true,
 
 			-- ~20M vault patches
 			-- individual fulgora vault scrap tiles seem to average around 100k
 			-- with normal = 50k, we get faster mining initially, then slower mining later
-			-- TODO: estimate time until hitting minimum (not too long if quality is tied to this)
-			-- TODO: test other mapgen settings (siZe/richness) to see if they break things (low richness giving high quality instantly?)
 
 			minimum = 10000, -- min 20% like crude oil
 			normal =  50000,
@@ -73,10 +55,10 @@ function scrap.data_updates()
 		inf_scrap.autoplace.probability_expression = "("..prob..") * "..VAULT_MASK_NOISE
 		scrap_res.autoplace.probability_expression = "("..prob..") * (1 - "..VAULT_MASK_NOISE..")"
 
-		local entity_settings = data.raw["planet"]["fulgora"].map_gen_settings.autoplace_settings.entity.settings ---@cast entity_settings -nil
-		entity_settings["infinite-scrap"] = entity_settings["scrap"] or {}
+		local autoplace = data.raw["planet"]["fulgora"].map_gen_settings.autoplace_settings.entity.settings ---@cast autoplace -nil
+		autoplace["infinite-scrap"] = table.deepcopy(autoplace["scrap"] or {})
 	else
-		-- no autoplace when off, the prototype only exists so existing infinite-scrap can be converted back
+		-- no autoplace when off, the prototype only exists so existing infinite-scrap can be converted back in script
 		inf_scrap.autoplace = nil
 	end
 end

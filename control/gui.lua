@@ -436,6 +436,19 @@ local function place_marks(vault, refs)
 	end
 end
 
+-- duration with the vanilla time unit symbols (core locale, no section)
+---@param minutes number
+---@return LocalisedString
+local function format_duration(minutes)
+	if minutes >= 60 then
+		return {"time-symbol-hours", string.format("%.1f", minutes/60)}
+	elseif minutes >= 1 then
+		return {"time-symbol-minutes", string.format("%.1f", minutes)}
+	else
+		return {"time-symbol-seconds", string.format("%.0f", minutes*60)}
+	end
+end
+
 ---@param vault Vault
 ---@param refs GuiRefs
 local function update_content(vault, refs)
@@ -466,11 +479,18 @@ local function update_content(vault, refs)
 	for _,row in ipairs(WAVE_ROWS) do
 		local wave = waves[row]
 		if row == "next" then
-			refs.next_time.caption = eta and L("next-eta", string.format("%.1f", eta)) or "--"
-			refs.next_size.caption = pct(size and size*100, "~%.0f%%")
-			refs.next_threat.caption = pct(next_threat, "~%.0f%%")
+			-- eta is inf when no wave would ever come (max wave time 0 and no mining), avoid showing inf, which is actually displayed as "i"
+			if eta == math.huge then
+				refs.next_time.caption = L("never")
+				refs.next_size.caption = "--"
+				refs.next_threat.caption = "--"
+			else
+				refs.next_time.caption = eta and L("next-eta", format_duration(eta)) or "--"
+				refs.next_size.caption = pct(size and size*100, "~%.0f%%")
+				refs.next_threat.caption = pct(next_threat, "~%.0f%%")
+			end
 		else
-			refs[row.."_time"].caption = wave and L(row == "active" and "active-for" or "last-ago", string.format("%.1f", (game.tick - wave.start_tick) / 3600)) or "--"
+			refs[row.."_time"].caption = wave and L(row == "active" and "active-for" or "last-ago", format_duration((game.tick - wave.start_tick) / 3600)) or "--"
 			refs[row.."_size"].caption = pct(wave and wave.size and wave.size*100)
 			refs[row.."_threat"].caption = pct(wave and wave.threat)
 		end

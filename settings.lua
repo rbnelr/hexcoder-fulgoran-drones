@@ -33,7 +33,6 @@ data:extend({
 		type = "double-setting",
 		name = MOD_NAME.."-progression-curve",
 		order = "c1",
-		-- TODO: description (locale): give number for users to orient of (like x after y M mined scrap)
 		setting_type = "runtime-global",
 		default_value = 2,
 		minimum_value = 1,
@@ -73,7 +72,7 @@ data:extend({
 		setting_type = "runtime-global",
 		default_value = 1,
 		minimum_value = 0.1,
-		maximum_value = 20,
+		maximum_value = 10,
 	},
 	{
 		type = "double-setting",
@@ -81,7 +80,7 @@ data:extend({
 		order = "d4",
 		setting_type = "runtime-global",
 		default_value = 15,
-		minimum_value = 1,
+		minimum_value = 0,
 		maximum_value = 60,
 	},
 	{
@@ -99,13 +98,6 @@ data:extend({
 		setting_type = "startup",
 		default_value = false,
 	},
-	--{
-	--	type = "bool-setting",
-	--	name = MOD_NAME.."-buff-drones",
-	--	order = "e1",
-	--	setting_type = "startup",
-	--	default_value = true,
-	--},
 	{
 		type = "bool-setting",
 		name = MOD_NAME.."-nerf-turret-turn",

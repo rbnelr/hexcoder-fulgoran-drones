@@ -5,6 +5,7 @@ local meld_helper = require("lib.meld_helper")
 local combat_robots = {}
 
 --#region Lights and particles
+-- Lights go on vanilla player bots too since they are cool
 local function cone_light(scale, rotation, intensity, color)
 	local dist = 7 * scale
 	local a = rotation * 2 * math.pi
@@ -76,7 +77,9 @@ end
 
 --#region Emerge projectiles and hostile copies
 
-const.EMERGE_ACCELL = 0.001
+-- I tried to make bot projectiles curve at the last second when ascending so it's less jarring once the actual bots spawn
+-- but these numbers were very hard to tune, I think it's mostly disabled now (projectiles spawn at or almost at full speed)
+local EMERGE_ACCELL = 0.001
 local EMERGE_TURN_SPEED = 0.001
 local DESCEND_ACCELL = 0.0025
 
@@ -84,8 +87,9 @@ local DESCEND_ACCELL = 0.0025
 ---@param name string
 ---@param hostile_name string
 ---@param proj_name string
----@param accell number|table<string, number>
 ---@param speeds table<string, number>
+---@param accell number|table<string, number>
+---@param turn_speed number
 ---@param action table? nil = only visual
 local function drone_projectile(name, hostile_name, proj_name, speeds, accell, turn_speed, action)
 	local bot = data.raw["combat-robot"][hostile_name]
@@ -122,7 +126,7 @@ local function drone_projectile(name, hostile_name, proj_name, speeds, accell, t
 	}
 end
 
--- projectile that looks like a drone, to create illusion of drones acending out of hole before they actually become active
+-- projectile that looks like a drone, to create illusion of drones ascending out of hole before they actually become active
 
 -- projectiles are covered up by the vault's front wall (vault_ruin.lua)
 -- what was also suggested was rendering manually with LuaRendering (allow for fading in from black etc.)
@@ -130,7 +134,7 @@ end
 --- slow projectiles that look like bots and spawn bots on "hit", used to make it look like bots are ascending before actually being spawned
 local function emerge_projectiles()
 	for name, hostile_name in pairs(const.BOT_NAMES) do -- was pairs(data.raw["combat-robot"]), which asserts on modded combat robots
-		data:extend{ drone_projectile(name, hostile_name, "hexcoder-"..name.."-emerge", const.EMERGE_TOP_SPEEDS, const.EMERGE_ACCELL, EMERGE_TURN_SPEED, {
+		data:extend{ drone_projectile(name, hostile_name, "hexcoder-"..name.."-emerge", const.EMERGE_TOP_SPEEDS, EMERGE_ACCELL, EMERGE_TURN_SPEED, {
 			type = "direct",
 			action_delivery = {
 				type = "instant",
@@ -199,7 +203,7 @@ local function hostile_bot_copies()
 				icon_size = 64, scale = .25, shift = {10, 10} },
 		}
 		hostile_bot.icon = nil
-		-- If seperate stats, then don't hide?
+		-- If separate stats, then don't hide?
 		-- needs to be visible for circuit signals, but now it's visible for follower robot count, can this be fixed?
 		--hostile_bot.hidden = true
 		--hostile_bot.hidden_in_factoriopedia = true
@@ -230,7 +234,7 @@ end
 
 --#region Harvestable drones
 
--- Fits in data-update, but there we don't get automatic recylcling recipes!
+-- Fits in data-update, but there we don't get automatic recycling recipes!
 -- dying particles that trigger the wreck script, dead-<bot> items and resources
 local function harvestable_drones()
 	data:extend{
@@ -268,7 +272,7 @@ local function harvestable_drones()
 	---- Dying particle
 		-- expired bots (destroy_action) get a tinted particle that keeps the vanilla (untinted) remnants, no wreck
 		-- so wreck resources only pile up where drones are actually killed
-		-- does not need quality variants and this no script trigger
+		-- does not need quality variants and thus no script trigger
 		local hostile_expired_particle = nil
 		if not const.EXPIRED_DRONES_HARVESTABLE then
 			hostile_expired_particle = table.deepcopy(data.raw["optimized-particle"][name.."-dying-particle"])
@@ -284,7 +288,7 @@ local function harvestable_drones()
 		}
 		
 		-- killed (dying_trigger_effect) and expired (destroy_action) are separate
-		--  weird that being destroyed is the nautral one, and dying is the violent one
+		--  weird that being destroyed is the natural one, and dying is the violent one
 		-- original create-particle:
 		--  initial_height=1.8
 		--  initial_vertical_speed=0
@@ -313,6 +317,8 @@ local function harvestable_drones()
 		end
 		
 	---- Dead drone item
+		--equivalent to the player capsules in terms of recycling results
+		--but is drawn on belt as and has icon of the bot itself, as that looks prettier than the lame looking capsules
 		local item = table.deepcopy(capsule)
 		meld(item, {
 			name = resource_name,
@@ -361,7 +367,8 @@ local function harvestable_drones()
 					name=item.name,
 					amount=1,
 					--ignored_by_productivity=1, -- don't do this, weird to spawn drones out of nothing, but we want prod bonus to retain scrap to drone ratio
-					--affected_by_quality = false, -- probably want this, TODO: not working?
+					-- drill quality should affect scrap only, not bots which get quality from the spawn logic, so need to set this
+					--affected_by_quality = false, --not working? use quality_min/max instead
 					quality_min = "normal", quality_max = "normal", -- this does work
 				}},
 			},
@@ -437,7 +444,7 @@ local function harvestable_drones_quality_resource()
 		local res_name = "dead-"..name
 		local tint = const.DRONE_TINT[hostile_name]
 		local normal_resource = data.raw["resource"][res_name]
-			
+		
 		-- The particle is visually flies off spinning in a random direction, landing 2-3 tiles away and normally spawning the remnant (corpse)
 		-- this will look nicer than reacting to on_entity_died|on_combat_robot_expired and also avoid spawning it on oil ocean
 		-- only apply this to hostile version of bot
@@ -461,10 +468,7 @@ local function harvestable_drones_quality_resource()
 					icon = meld.delete(),
 					order = normal_resource.order.."-"..Q.order,
 					
-					-- don't hide it to make signal show up in drill filter
-					--hidden = true,
-					hidden_from_player_crafting = true,
-					hidden_from_factoriopedia = true, -- still shows up in factoriopedia, maybe because always-show flag?
+					hidden_in_factoriopedia = true,
 					hidden = false,
 					
 					minable = {
@@ -518,6 +522,7 @@ end
 --  defenders are small and fast, low HP medium DPS, resistant to gun turrets and rockets (simulating them being hard to hit), weak to laser and very weak to electric
 --  distractors are tanky, very high HP low DPS, resistant to laser, weak to electric and normal to gun turrets and rockets
 --  destroyers are big and a bit tanky, high HP high DPS, resistant to laser and electric and normal to gun turrets and rockets
+-- NOTE: give physical resistance despite "normal to gun turrets" due to very strong gun turret scaling
 --
 -- keep acid/fire resistance from vanilla, it shouldn't matter for enemy bots (flamethrower turrets are trivial with heavy oil ocean on fulgora, but they nuke your own buildings)
 -- I think speed only affect logi/construction bots, combat robots spawned by script (without combat_robot_owner) drift slowly to the right, so speed for combat robots seems to be the init speed?
@@ -548,10 +553,10 @@ local function balance_hostile_bots()
 		resistances = meld.overwrite{
 			{ type = "acid",     percent =  80 }, -- was 80
 			{ type = "fire",     percent =  95 }, -- was 95
-			{ type = "physical", percent =  90, decrease = 4 }, -- was 0     eff HP >5500
+			{ type = "physical", percent =  90, decrease = 4 }, -- was 0     eff HP >5500, gun turrets meant to be ineffective
 			{ type = "laser",    percent =  0 }, -- was 0 
 			{ type = "electric", percent = -50 }, -- was 0 
-			{ type = "explosion", percent = 80  }, -- was 0 -- rockets should miss small fast drones
+			{ type = "explosion", percent = 80  }, -- was 0 -- rockets should "miss" small fast drones
 		},
 		
 		attack_parameters = {
@@ -586,14 +591,13 @@ local function balance_hostile_bots()
 		max_separation_force = 0.01*0.3, -- was 0
 		separation_force_factor = 0.01*0.15, -- was 0
 		
-		--time_to_live = 125*60, -- was 90sec
 		time_to_live = 90*60, -- was 90sec
 		
 		max_health = 2000, -- was 180
 		resistances = meld.overwrite{
 			{ type = "acid",      percent =  80 }, -- was 80
 			{ type = "fire",      percent =  95 }, -- was 95
-			{ type = "physical",  percent =  25, decrease = 4 }, -- was 0
+			{ type = "physical",  percent =  25, decrease = 4 }, -- was 0, balance for strong gun turrets (still meant to be effective)
 			{ type = "laser",     percent =  80, decrease = 4 }, -- was 0     eff HP >10000
 			{ type = "electric",  percent = -10 }, -- was 0
 			{ type = "explosion", percent =  0, decrease = 100 }, -- was 0
@@ -627,13 +631,13 @@ local function balance_hostile_bots()
 		
 		time_to_live = 85*60, -- was 120sec
 		
-		max_health = 1750, -- was 60, now same as a turret
+		max_health = 1800, -- was 60
 		resistances = meld.overwrite{
 			{ type = "acid",      percent =  80 }, -- was 80
 			{ type = "fire",      percent =  95 }, -- was 95
 			--{ type = "physical",  percent =  50, decrease = 5 }, -- was 0, 
-			{ type = "physical",  percent =  70 }, -- was 0
-			{ type = "laser",     percent =  80, decrease = 10 }, -- was 0  eff HP >7500
+			{ type = "physical",  percent =  70 }, -- was 0, balance for strong gun turrets (still meant to be effective)
+			{ type = "laser",     percent =  80, decrease = 10 }, -- was 0  eff HP >9000
 			{ type = "electric",  percent =  80, decrease = 10 }, -- was 0
 			{ type = "explosion", percent =  25, decrease = 100 }, -- was 0
 		},
@@ -659,14 +663,14 @@ local function balance_hostile_bots()
 	end
 end
 
--- distractor capsule takes 3 defenders, destroyer capsule 4 distractors (wrecks recycle into the lower capsule)
+-- distractor capsule takes 3 defenders, destroyer capsule 4 distractors (wrecks recycle into the lower wreck item)
 local function capsule_recipes()
 	-- distractor capsule takes 3 defenders, spawns 3 distractors
 	meld(data.raw["recipe"]["distractor-capsule"], {
 		ingredients = meld.overwrite{
 			{ type="item", name="advanced-circuit", amount=3 },
 			-- personal battery recycles into ~ 1.25 batteries and steel
-			-- battery since it's a laser turret drone, and to give more batteries for sci
+			-- battery since it's a laser turret drone, and to give more batteries for science
 			-- 1 distractor recycles into 0.9375 batteries
 			{ type="item", name="battery-equipment", amount=3 },
 			{ type="item", name="defender-capsule", amount=3 },
@@ -688,7 +692,7 @@ local function capsule_recipes()
 		ingredients = meld.overwrite{
 			{ type="item", name="steel-plate", amount=4 },
 			{ type="item", name="processing-unit", amount=1 },
-			{ type="item", name="supercapacitor", amount=2 }, -- supercapacitor since it has a electric attack, and to help sci
+			{ type="item", name="supercapacitor", amount=2 }, -- supercapacitor since it has a electric attack, and to help science
 			{ type="item", name="distractor-capsule", amount=4 },
 		}
 	})

@@ -26,15 +26,13 @@ const.EXPIRED_DRONES_HARVESTABLE = false
 -- drones fly back into the vault shaft before their time_to_live runs out, so they don't expire
 const.DRONES_TRY_TO_RETURN = true
 
--- 20M patch, at 20% min has 16M available
--- 24 Drills 1.25 mining speed / 0.5s mining time = 60 mining/s at 50% drain = 1800/min
--- 1800/s*10 = 1M/h = ~16h to deplete (more due to mining deed bots and <100% drain slowing down)
--- at 50% drain it takes 1/50%=2x as long to drain, integral from 0.2 to 1 for (1/x) is 1.61, so at 100% initial yield it takes 50% longer than expected
--- with any ore above 100%, it will actually take closer to the expected
+-- infinite_depletion_amount of infinite-scrap: each depletion removes this much amount, so depth is reached this many times faster
+-- example: 20M vault patch, minimum is 20% of initial, so 16M drainable
+-- 24 big drills: 2.5 speed / 0.5s scrap mining time = 5 ops/s each = 120 ops/s, * 50% drain = 60 depletion/s = 3600/m = 216k/h
+-- 16M / 200k/h = ~80h to minimum
 const.INF_DEPLETION_RATE = 2
 
 ---- Bot Movement
-const.RETARGET_DIST = 15
 const.RETURN_TIME = 8*60
 
 ---- Polling periods
@@ -142,7 +140,7 @@ const.DRONE_TINT = {
 --}
 
 ---- quality LUTs
-function const.set_quality_luts() -- file only runs once during data stage, calls this at start of data-updates or final-fixes to get modded qualities
+function const.set_quality_luts() -- require("const") only runs once for all data stages, call this at start of data-updates or final-fixes to get modded qualities created in other mods
 	const.QUALITY_IDS = {}
 	do -- HACK: quality names in data and control, note that modded qualities may cause us to get different results in data/data-update/data-final-fixes
 		local qname = "normal" ---@type string?
@@ -156,11 +154,11 @@ function const.set_quality_luts() -- file only runs once during data stage, call
 	const.MAX_QUALITY_ID = #const.QUALITY_IDS
 
 	local function quality_variants_table(name)
-		local table = {}
+		local tbl = {}
 		for _,qn in pairs(const.QUALITY_IDS) do
-			table[qn] = name.."-"..qn
+			tbl[qn] = name.."-"..qn
 		end
-		return table
+		return tbl
 	end
 	const.DRONE_DYING_PARTICLE = {
 		["fulgoran-defender"  ] = quality_variants_table("fulgoran-defender-dying-particle"),
