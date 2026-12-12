@@ -37,8 +37,8 @@ if const.DEBUG then
 		if args["depth"] then args["depth"] = args["depth"] / 100 end
 		if args["quality"] then args["quality"] = math.max(args["quality"] - 1, 0) end
 		
-		local player = game.get_player(command.player_index) ---@cast player -nil
-		local sel = player.selected
+		local player = game.get_player(command.player_index)
+		local sel = player and player.selected
 		if sel and sel.valid and sel.name == const.VAULT_NAME then
 			local vault = get_or_init_vault(sel)
 			--vault:end_wave(true) -- true: kill bots
@@ -67,9 +67,9 @@ if const.DEBUG then
 			if arg == "kill" then kill = true elseif arg == "repair" then repair = true end
 		end
 
-		local player = game.get_player(command.player_index) ---@cast player -nil
+		local player = game.get_player(command.player_index)
 
-		local sel = player.selected
+		local sel = player and player.selected
 		if sel and sel.valid and sel.name == const.VAULT_NAME then
 			get_or_init_vault(sel):end_wave(kill, repair)
 		else
@@ -129,12 +129,12 @@ commands.add_command("vaults-change-ore",
 		"restore the scrap around the hovered vault ruin to a percentage of its original amount including recreating fully depleted tiles, works off the real mapgen\n"..
 		"restore: percent of initial, 0-100; infinite scrap clamps to its minimum, finite to 1\n"..
 		"convert: convert scrap between finite and infinite to the current setting (useful for vault ruins not from mapgen, e.g. cloned, current amount assumed to be the initial)\n"..
-		"all: every vault ruin on fulgora instead of the hovered one (slow)",
+		"all: every vault ruin on Fulgora instead of the hovered one (slow)",
 		function(command)
 	if paused(command) then return end
 	init()
 
-	local player = game.get_player(command.player_index) ---@cast player -nil
+	local player = game.get_player(command.player_index)
 
 	-- ignore unknown args
 	local percent, convert, all = nil, false, false
@@ -168,7 +168,7 @@ commands.add_command("vaults-change-ore",
 		return
 	end
 
-	local sel = player.selected
+	local sel = player and player.selected
 	if sel and sel.valid and sel.name == const.VAULT_NAME then
 		ore.change_ore(sel.surface, get_or_init_vault(sel), restore, convert)
 		gui.reopen_all() -- the gauge ruler depends on the drainable total

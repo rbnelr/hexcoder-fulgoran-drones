@@ -1,7 +1,7 @@
 -- Drones never destroy buildings instead disabling them
 -- Only entity types in const.TARGETS are attacked and ever take damage from drones
 -- needs allow_run_time_change_of_is_military_target, set in prototypes/misc.lua
--- is_military_target get set to true only around vaults, and currently lazily in Vault:update_targets
+-- is_military_target get set to true only around vaults, and currently lazily in Vault:update_targets and when buildings are built
 -- fix_building/fix_all_icons were meant to clean up stuck states, but shouldn't really be needed in regular play
 -- entities take damage up to 1 HP on_entity_damaged set it back to 1 so it can't die
 -- then building_fully_damaged sets disabled_by_script, a custom status, alt-mode icon, stops attack via is_military_target=false,
@@ -18,6 +18,10 @@
 -- if uninstalled without reverting things:
 --   is_military_target=true should mostly revert since allow_run_time_change_of_is_military_target would revert to false for drills etc.
 --   builds will be left damaged, but afaik can be left disabled_by_script, which would be bad
+
+---@class Damaged
+---@field entity LuaEntity
+---@field icon LuaRenderObject
 
 local const = require("const")
 local dmg = {}
@@ -49,9 +53,9 @@ local function start_cease_fire(force, tick)
 end
 dmg.STATUS_LABEL = "damaged by drones" -- custom_status label, tells our disabled buildings apart (reset() checks it too)
 
--- TODO: LuaEntity.protected is this relevant? "Automated weapons won't target protected entities."
+-- LuaEntity.protected "Automated weapons won't target protected entities." (new sometime in 2.1)
 -- currently setting is_military_target=false to avoid drones from keeping to shoot things
--- should test if protected (new sometime in 2.1) would do the same thing
+-- sadly setting protected does not change AI to stop shooting either, so still have to do cease fire HACK
 -- if so set is_military_target around vaults, then do protected when things are disabled
 -- if we are lucky that may also stop drones from shooting, unlike is_military_target=false, which needs the cease fire hack
 
@@ -122,8 +126,6 @@ end
 -- either because building was restored by sufficient repair
 -- or building was destroyed or we otherwise want to reset it
 -- this may get called with buildings we didn't actually touch (built, died, reset() scans all targets)
--- was: disabled_by_script cleared unconditionally ("safe except for other mods trying to use disabled_by_script"),
---   now only together with our status label, which is always set with it
 ---@param id unit_number
 ---@param e LuaEntity?
 ---@param data Damaged?
@@ -219,7 +221,6 @@ function dmg.on_entity_damaged(event)
 		--e.health = math.max(1, e.max_health * 0.1)
 	else
 		-- likely player killed the building
-		-- on_entity_died will 
 	end
 end
 
@@ -239,10 +240,14 @@ function dmg.on_tick(event)
 		start_cease_fire(game.forces[const.DRONE_FORCE], event.tick)
 	end
 	
+	local poll = storage.poll_repaired
 	local id = storage.poll_prev
 	for i = 1,const.REPAIR_POLL_LIMIT do
-		local data
-		id, data = next(storage.poll_repaired or {}, id)
+		local ok, data
+		ok, id, data = pcall(next, poll, id) -- key not found (!ok) or end of list reached (key==nil), restart iteration
+		if not ok then
+			id, data = next(poll)
+		end
 		if id == nil then break end
 		
 		---@cast data -nil

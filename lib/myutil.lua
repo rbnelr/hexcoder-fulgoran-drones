@@ -225,7 +225,7 @@ end
 function myutil.tile_position_key(pos)
 	local x = math.floor(pos.x or pos[1]) ---@cast x integer
 	local y = math.floor(pos.y or pos[2]) ---@cast y integer
-	-- lua docs largest integer number without rounding arror: 100,000,000,000,000
+	-- lua docs largest integer number without rounding error: 100,000,000,000,000
 	-- largest possible double without skipping integers:    9,007,199,254,740,992 (2^53)
 	-- factorio coords are int32, but 8 bit fixed point
 	-- so 8,388,608 (2^23) should be largest absolute coord
@@ -277,7 +277,7 @@ function myutil.stagger_tick(state, items, period, func)
 	
 	while amount >= 1 do
 		-- get next item based on prev key
-		-- pcall make it safe even after prev_key was deleted from items and items was rehashed (normally an error)
+		-- pcall makes it safe even after prev_key was deleted from items and items was rehashed (normally an error)
 		ok, key, val = pcall(next, items, key)
 		if not (ok and key ~= nil) then -- key not found (!ok) or end of list reached (key==nil), restart iteration
 			key, val = next(items)

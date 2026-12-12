@@ -6,6 +6,7 @@ local movement = {}
 
 --#region profiling
 
+-- claude-written profiling code
 -- const.PROFILE only: local functions are wrapped at the end of the file (BotMovement methods by profiling.wrap_modules), sections time parts of functions, counters give the sizes behind the times
 -- (the report lists counters as sums, divide by the calls of the matching timed line for averages)
 local prof = const.PROFILE and require("control.profiling") or nil
@@ -105,13 +106,14 @@ for _,config in pairs(CONFIG) do
 	config.ttl_check_passes = math.max(1, math.floor(TTL_CHECK_PERIOD / config.update_period + 0.5))
 	for _,size in ipairs(config.group_sizes) do
 		assert(size >= 1 and size <= config.group_size)
-		config.group_sizes_count = #config.group_sizes
 	end
+	config.group_sizes_count = #config.group_sizes
 end
 
 local RETURN_UPDATE_PERIOD = 6 -- in ticks
 
-local cur_tick = 0 -- tick of the running BotMovement:update
+-- HACK: tick of the running BotMovement:update as a module upvalue, so check_and_start_returning doesn't need it passed through update_list and compact_group
+local _cur_tick = 0
 
 ---@class BotMovement
 local BotMovement = {}
@@ -270,11 +272,11 @@ local function pick_target(self, vault, leader_pos, allow_closest)
 			if not best_d2 or d2 < best_d2 then
 				best, best_key, best_d2 = t, key, d2
 			end
-		elseif C then
-			C.claimed.n = C.claimed.n + 1
+		--elseif C then
+		--	C.claimed.n = C.claimed.n + 1
 		end
 	end
-	if best and C then C.pick_list.n = C.pick_list.n + 1 end
+	--if best and C then C.pick_list.n = C.pick_list.n + 1 end
 	return best, best_key
 end
 
@@ -473,7 +475,7 @@ local function check_and_start_returning(self, vault, bot)
 	local count = list.count + 1
 	list.count = count
 	list.bots[count] = bot
-	list.expiry[count] = cur_tick + ttl
+	list.expiry[count] = _cur_tick + ttl
 	bot.combat_robot_owner = vault.entity
 	--if C then C.returning.n = C.returning.n + 1 end
 	return true
@@ -514,13 +516,13 @@ local function update_returning(self, vault)
 			local dist = myutil.get_distance(bot.position, vault_center)
 			local radius_fraction = dist / (const.VAULT_SHAFT_RADIUS*1.2) -- 0-1, or higher if outside
 
-			local time_left = expire_tick - cur_tick
-			local time_passed_fraction = 1 - time_left / const.RETURN_TIME -- 1: no time left, 0: all time remain
+			local time_left = expire_tick - _cur_tick
+			local time_passed_fraction = 1 - time_left / const.RETURN_TIME -- 1: no time left, 0: all time remaining
 
 			-- bots get pushed away from each other, sometimes preventing them from moving towards vault
 			-- TODO: could try overriding movement via set_movement()?
 
-			-- try to get to center, but vary automatically via time, and accept futher out if out of time
+			-- try to get to center, but vary automatically via time, and accept further out if out of time
 			-- out of time = would expire before the next update
 			if time_left <= RETURN_UPDATE_PERIOD + 1 or radius_fraction < time_passed_fraction then
 				spawning.descend_bot(vault, bot)
@@ -646,7 +648,6 @@ local function update_group(self, vault, bots, config, info, first, last)
 	end
 end
 
---
 ---@param self BotMovement
 ---@param vault Vault
 ---@param list BotList
@@ -729,7 +730,7 @@ end
 ---@param vault Vault
 ---@param tick MapTick
 function BotMovement:update(vault, tick)
-	cur_tick = tick
+	_cur_tick = tick
 	update_list(self, vault, self["fulgoran-destroyer"], CONFIG["fulgoran-destroyer"])
 	update_list(self, vault, self["fulgoran-distractor"], CONFIG["fulgoran-distractor"])
 	update_list(self, vault, self["fulgoran-defender"], CONFIG["fulgoran-defender"])
@@ -802,7 +803,7 @@ function BotMovement:create_waypoints(vault_entity)
 		local waypoint = surface.create_entity{
 			name=const.WAYPOINT,
 			position = myutil.coords_to_circle(vault_pos, centerR, 0, a, r),
-			preserve_ghosts_and_corpses = true, -- ??
+			preserve_ghosts_and_corpses = true, -- probably can't hurt
 		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
@@ -817,7 +818,7 @@ function BotMovement:create_waypoints(vault_entity)
 			name=const.WAYPOINT,
 			--position = myutil.random_in_circle_center_bias(vault_pos, innerR, minR),
 			position = myutil.coords_to_circle(vault_pos, innerR, minR, a, r),
-			preserve_ghosts_and_corpses = true, -- ??
+			preserve_ghosts_and_corpses = true,
 		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		
@@ -833,7 +834,7 @@ function BotMovement:create_waypoints(vault_entity)
 			name=const.WAYPOINT,
 			--position = myutil.random_in_circle(vault_pos, R, innerR),
 			position = myutil.random_in_circle_center_bias(vault_pos, R, innerR),
-			preserve_ghosts_and_corpses = true, -- ??
+			preserve_ghosts_and_corpses = true,
 		} ---@cast waypoint -nil
 		waypoint.destructible = false
 		

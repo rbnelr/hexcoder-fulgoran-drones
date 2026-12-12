@@ -155,7 +155,7 @@ if const.HARVESTABLE_BOTS then
 	
 	function dead_bots.split_existing_bot_resources(surface)
 		-- should only be needed for existing games, only when migrating or when adjusting split
-		-- ingores cap for simplicity
+		-- ignores cap for simplicity
 		for _,resource in pairs(surface.find_entities_filtered{type="resource", name=const.DRONE_RES_ALL_NAMES}) do
 			while resource.amount > RES_ENTITY_SPLIT do
 				local split = math.min(resource.amount - RES_ENTITY_SPLIT, RES_ENTITY_SPLIT)
@@ -251,7 +251,7 @@ if const.HARVESTABLE_BOTS then
 	end
 
 	-- triggers on custom dying particle landing on land (on oil ocean it creates a splash and does not create a remnant)
-	-- manually spawn bit resource that looks like remnant instead of letting engine spawn actual remnant
+	-- manually spawn bot resource that looks like remnant instead of letting engine spawn actual remnant
 	---@param event EventData.on_script_trigger_effect
 	function dead_bots.on_create_remnant(event)
 		local surface = game.get_surface(event.surface_index)
@@ -330,13 +330,71 @@ function dead_bots.register_decay(resource, protected)
 	end
 end
 
+-- avoid closure creation every tick, HACKy optimization to avoid game.tick API call
+local _cur_tick = 0 ---@type MapTick
+local _poll_decay_state = nil ---@type PollDecay?
+
+---@param idx integer
+---@param res DeadBotResource
+local function decay_tick(idx, res)
+	local s = _poll_decay_state ---@cast s -nil
+	local entity = res.entity
+	if not entity.valid then
+		-- delete by setting to nil, stagger_tick handles this fine
+		-- swap with last is dodgy as it skips polling for one cycle, so with many invalid entries (regular mining drills mining normally)
+		--  we take forever to clear them out, and most of the table will be invalid entries, so instead just do this and accept holes
+		-- (table.insert will fill holes and table_size gives the correct size)
+		s.resources[idx] = nil
+		return
+	end
+	
+	-- track decrease or increase in each 10sec interval
+	local amount = entity.amount
+	local amount_delta = amount - res.prev_amount
+	res.prev_amount = amount
+	
+	if amount_delta < 0 then
+		-- was mined more than it increased since last poll, make protected
+		res.tick = _cur_tick + DECAY_PROTECTED_MINING
+		return
+	end
+	-- was not mined or increased more than was mined
+	
+	local elapsed = _cur_tick - res.tick
+	if elapsed <= 0 then
+		-- still protected
+		return
+	end
+	-- did not decrease since DECAY_PROTECTED_MINING (or increases happened to mask mining perfectly, very unlikely in minute long window)
+	
+	res.tick = _cur_tick
+	
+	local decayed_amount = amount * 2^(-elapsed / DECAY_HALF_LIFE) -- half life, half is gone after DECAY_HALF_LIFE time
+	decayed_amount = common.rand_rounding(decayed_amount)
+	assert(decayed_amount <= amount)
+	
+	if decayed_amount < amount then
+		--if const.DEBUG then log(dbg_print(string.format("decay resource: %s %d->%d", serpent.line(entity), amount, decayed_amount))) end
+		
+		if decayed_amount > 0 then
+			entity.amount = decayed_amount
+			res.prev_amount = decayed_amount
+		else
+			entity.destroy{raise_destroy=true} -- raise_destroy because why not(?)
+			
+			s.resources[idx] = nil
+		end
+	end
+end
+
 ---@param event EventData.on_tick
 function dead_bots.poll_for_decay(event)
 	local s = storage.poll_decay
 	if s == nil then return end
-	
-	local cur_tick = event.tick
-	
+
+	_cur_tick = event.tick
+	_poll_decay_state = s
+
 	--if const.DEBUG and (event.tick%60)==0 then
 	--	local list_size = table_size(s.resources)
 	--	local invalid = 0
@@ -349,59 +407,7 @@ function dead_bots.poll_for_decay(event)
 	--	log(dbg_print(string.format("decay resource: current #resources %d invalid %d max_idx %d", list_size, invalid, max_idx)))
 	--end
 	
-	local restarted = myutil.stagger_tick(s.poll, s.resources, 10*60,
-		---@param idx integer
-		---@param res DeadBotResource
-		function(idx, res)
-			local entity = res.entity
-			if not entity.valid then
-				-- delete by setting to nil, stagger_tick handles this fine
-				-- swap with last is dodgy as it skip polling for once cycle, so with many invalid entries (regular mining drills mining normally)
-				--  we take forever to clear out them out, and most of the table will be invalid entries, so instead just do this and accept holes
-				-- (table.insert will fill holes and table_size gives the correct size)
-				s.resources[idx] = nil
-				return
-			end
-			
-			-- track decrease or increase in each 10sec interval
-			local amount = entity.amount
-			local amount_delta = amount - res.prev_amount
-			res.prev_amount = amount
-			
-			if amount_delta < 0 then
-				-- was mined more than it increased since last poll, make protected
-				res.tick = cur_tick + DECAY_PROTECTED_MINING
-				return
-			end
-			-- was not mined or increased more than was mined
-			
-			local elapsed = cur_tick - res.tick
-			if elapsed <= 0 then
-				-- still protected
-				return
-			end
-			-- did not decrease since DECAY_PROTECTED_MINING (or increases happened to mask mining perfectly, very unlikely in minute long window)
-			
-			res.tick = cur_tick
-			
-			local decayed_amount = amount * 2^(-elapsed / DECAY_HALF_LIFE) -- half life, half is gone after DECAY_HALF_LIFE time
-			decayed_amount = common.rand_rounding(decayed_amount)
-			assert(decayed_amount <= amount)
-			
-			if decayed_amount < amount then
-				--if const.DEBUG then log(dbg_print(string.format("decay resource: %s %d->%d", serpent.line(entity), amount, decayed_amount))) end
-				
-				if decayed_amount > 0 then
-					entity.amount = decayed_amount
-					res.prev_amount = decayed_amount
-				else
-					entity.destroy{raise_destroy=true} -- raise_destroy because why not(?)
-					
-					s.resources[idx] = nil
-				end
-			end
-		end
-	)
+	local restarted = myutil.stagger_tick(s.poll, s.resources, 10*60, decay_tick)
 	
 	if restarted then -- HACKY, should probably not actually use stagger_tick here and use custom code instead?
 		-- compact list, currently holes can really grow it

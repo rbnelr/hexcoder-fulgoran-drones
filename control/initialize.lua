@@ -87,7 +87,7 @@ function init(convert_scrap)
 		if surface then
 			if convert_scrap ~= false then
 				-- respawn vaults, and convert vault scrap between finite<->infinite on existing chunks
-				original_mapgen.convert_ore_and_restore_scrap_near_vaults(surface) -- freezes the game for a bit, warn user or make user trigger it manually?
+				original_mapgen.convert_ore_and_restore_vaults(surface) -- freezes the game for a bit
 			end
 
 			for _,e in pairs(surface.find_entities_filtered{name=const.VAULT_NAME}) do

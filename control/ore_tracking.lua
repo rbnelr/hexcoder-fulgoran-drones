@@ -3,14 +3,9 @@ local myutil = require("lib.myutil")
 local common = require("control.common")
 local original_mapgen = require("control.original_mapgen")
 
----@class Damaged
----@field entity LuaEntity
----@field icon LuaRenderObject
-
-local ore = {}
+local ore_tracker = {}
 
 local INF_SCRAP_NORMAL = common.INF_SCRAP_NORMAL
-local INF_SCRAP_MIN = common.INF_SCRAP_MIN
 local INF_SCRAP_DEPLETED_BUMP_AMOUNT = common.INF_SCRAP_DEPLETED_BUMP_AMOUNT
 local INF_SCRAP_DEPLETION_TO_MINING = common.INF_SCRAP_DEPLETION_TO_MINING
 local get_inf_scrap_minimum = common.get_inf_scrap_minimum
@@ -29,7 +24,7 @@ local FINITE_FLOOR_RATIO = common.INF_SCRAP_MIN_RATIO
 
 -- mining rate (more drills/speed modules = more drone attacks):
 -- based on observed drain (reduction in ore in patch), not produced ore, so prod research/modules are free (these are hard to track)
---  big-drill 50% drain (ore more with quality) can't be accounted for either, but I balance around that
+--  big-drill 50% drain (or more with quality) can't be accounted for either, but I balance around that
 -- inf ore below 100% yield only drains with chance = yield, so divide by yield, otherwise waves would fade as the vault gets mined (meaning large waves with lower yield throughput)
 -- inf ore above 100% yield gives extra ore per drain, which is free like prod
 -- we increase the inf ore drain (infinite_depletion_amount) so it does not take 100h to reach the minimum, divide that back out (finite ores do last that long)
@@ -58,7 +53,7 @@ local FINITE_FLOOR_RATIO = common.INF_SCRAP_MIN_RATIO
 ---@field scan_tick MapTick last scan(), reset_mined() skips its scan if already scanned this tick
 local OreTracker = {}
 OreTracker.__index = OreTracker
-ore.OreTracker = OreTracker
+ore_tracker.OreTracker = OreTracker
 
 -- scans right away
 -- finite tiles take their current amount as initial, fine for vaults registered after init (never mined, drills register nearby vaults before mining)
@@ -96,7 +91,6 @@ end
 -- scan unless already scanned this tick, and only while mining was possible since the last scan:
 -- drills now, or at the last scan (amounts are only kept while drills are around, so that counts the mining until they were removed)
 -- without drills nothing can be mined, so mined and depth stay valid
--- restore_ore and on_drill_built still call scan() directly, ore changes there without drills
 ---@param surface LuaSurface
 ---@param position MapPosition
 ---@param radius number
@@ -196,7 +190,7 @@ if const.INF_SCRAP_ENABLED then
 	
 	-- registered in control/events.lua
 	---@param event EventData.on_resource_depleted
-	function ore.on_resource_depleted(event)
+	function ore_tracker.on_resource_depleted(event)
 		local ore = event.entity
 		if ore.name ~= "infinite-scrap" then return end
 
@@ -216,7 +210,7 @@ if const.INF_SCRAP_ENABLED then
 			local prev_amount = amounts and amounts[key]
 			if prev_amount then ---@cast amounts -nil
 				-- accumulate bump, don't set latest amount, as that would forget depletion before this
-				-- this way new substraction produces correct result: sum of depletion before and after one or multiple bumps
+				-- this way new subtraction produces correct result: sum of depletion before and after one or multiple bumps
 				amounts[key] = prev_amount + bump
 			end
 		end
@@ -288,7 +282,7 @@ else
 
 	-- registered in control/events.lua
 	---@param event EventData.on_resource_depleted
-	function ore.on_resource_depleted(event)
+	function ore_tracker.on_resource_depleted(event)
 		local ore = event.entity
 		if ore.name ~= "scrap" then return end
 
@@ -406,12 +400,12 @@ end
 --  other vaults (cloned, moved) convert all scrap in radius in place (current amount as initial)
 -- restore: restore_scrap_near_vault, initial amounts from find_initial_amounts (fake fulgora for original vaults, what we know for others)
 -- TODO: add parameter (and mod setting) to override richness, so that time to reach say, 20% of scrap can be adjusted for finite ores (max quality at 20%?)
---       and for inf ores, the richness would increase the normal amount such that
+--       and for inf ores, the richness could be decreased
 ---@param surface LuaSurface
 ---@param where Vault|"all" "all": every vault ruin on surface (slow, one fake fulgora request per vault)
 ---@param restore number? fraction of the initial amount, 0-1 (infinite clamps to its minimum, finite to 1), nil: no restore
 ---@param convert boolean convert scrap of the other type to the inf scrap setting first
-function ore.change_ore(surface, where, restore, convert)
+function ore_tracker.change_ore(surface, where, restore, convert)
 	local radius = const.VAULT_DEFENSE_RADIUS
 
 	local vaults = {}
@@ -476,7 +470,7 @@ local VIS_DRAIN = false
 if const.DEBUG and VIS_DRAIN then
 	-- on_nth_tick(1) in control/events.lua, nil when off
 	---@param event NthTickEventData
-	function ore.debug_vis_drain(event)
+	function ore_tracker.debug_vis_drain(event)
 		local player = game.get_player(1) ---@cast player -nil
 		for _,vault in pairs(player.surface.find_entities_filtered{name=const.VAULT_NAME, position=player.position, radius=40}) do
 			for _,drill in pairs(player.surface.find_entities_filtered{type="mining-drill", position=vault.position, radius=const.VAULT_DEFENSE_RADIUS}) do
@@ -510,4 +504,4 @@ if const.DEBUG and VIS_DRAIN then
 end
 --#endregion
 
-return ore
+return ore_tracker

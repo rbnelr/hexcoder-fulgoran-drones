@@ -12,7 +12,8 @@ local gui = {}
 -- gui captions, locale section [hexcoder-fulgoran-drones-gui]
 ---@return LocalisedString
 local function L(key, ...)
-	return {const.MOD_NAME.."-gui."..key, ...}
+	--return {const.MOD_NAME.."-gui."..key, ...}
+	return {"hexcoder-fulgoran-drones-gui."..key, ...}
 end
 
 --#region Radius visualisation
@@ -458,7 +459,7 @@ local function update_content(vault, refs)
 	local scrap = vault.scrap_tracker
 	refs.mining_rate.caption = L("per-minute", string.format("%d", mining_rate))
 	-- finite: actual amounts, drainable stops at the 20% floor, inf: drainable (down to the minimum)
-	-- TODO: this may be confusing, but better have a depth that seems arbitrary than a obviously wrong total
+	-- TODO: this may be confusing, but better have a depth that seems arbitrary than an obviously wrong total
 	local total = scrap.initial_total or scrap.drainable
 	local drained = scrap.initial_total and (total - scrap.amount_total) or (total - scrap.remaining)
 	refs.mining_drained.caption = L("drained", string.format("%4.2f", drained/1000000), string.format("%4.2f", total/1000000))

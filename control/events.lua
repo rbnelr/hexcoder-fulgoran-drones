@@ -58,7 +58,8 @@ local function on_entity_create(event)
 	elseif entity.surface.name == "fulgora" then
 		dmg.on_entity_event(entity)
 		
-		for _,vault in pairs(find_nearby_vaults(entity.surface, entity.position)) do
+		local nearby_vaults = find_nearby_vaults(entity.surface, entity.position)
+		for _,vault in pairs(nearby_vaults) do
 			vault:add_target(entity)
 			
 			if entity.type == "mining-drill" then
@@ -67,7 +68,7 @@ local function on_entity_create(event)
 			end
 		end
 		if entity.type == "mining-drill" then
-			depth_scaling.update_quality_for_single_drill(entity)
+			depth_scaling.update_quality_for_single_drill(entity, nearby_vaults)
 		end
 	end
 end

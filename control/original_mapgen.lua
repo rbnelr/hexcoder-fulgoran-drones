@@ -78,7 +78,7 @@ end
 -- create a new fake surface with copied map_gen_settings from real_surface
 -- use previously generated version if it has not been auto-deleted, to hopefully improve performance
 -- recreate it if it is stale, its chunks would have wrong positions/amounts (and its infinite-scrap is gone if the mod was removed while it existed):
---  not in storage: non-clean uninstall, storage reset, mod re-added (storage existance should match surface existance)
+--  not in storage: non-clean uninstall, storage reset, mod re-added (storage existence should match surface existance)
 --  map_gen_settings differ from the real surface: inf scrap autoplace switched (update_autoplace_settings), editor changes
 -- delete_fake_surface then recreate_surface_safe on the same tick is fine, delete_surface_now frees the name
 ---@param real_surface LuaSurface
@@ -137,7 +137,7 @@ end
 
 -- generated chunks that a test shows have vault islands tiles (4x4 grid of VAULT_MASK_NOISE test points per chunk)
 -- vaults and vault scrap only exist there, the mask includes a lot of ocean around the islands, so scrap is well inside, this test should be unlikely to miss any scrap meant for vaults
--- this should skip at least 50% of chunks to generate and actually speeds the the fake surface mapgen up by about 2x
+-- this should skip at least 50% of chunks to generate and actually speeds the fake surface mapgen up by about 2x
 ---@param real_surface LuaSurface
 ---@return ChunkPosition[]
 function original_mapgen.vault_island_chunks(real_surface)
@@ -406,8 +406,8 @@ local function respawn_vaults(surface, fake_surface, where, radius)
 		fake_surface.find_entities_filtered{name=const.VAULT_NAME} or
 		fake_surface.find_entities_filtered{position=where --[[@as MapPosition]], radius=radius, name=const.VAULT_NAME}
 
-	-- this is conventient, but ignores existing vaults and just overlaps them
-	--fake_surfase.clone_entities{entities=initial_vaults,
+	-- this is convenient, but ignores existing vaults and just overlaps them
+	--fake_surface.clone_entities{entities=initial_vaults,
 	--	destination_offset={0,0}, destination_surface=surface,
 	--	snap_to_grid = false,
 	--	create_build_effect_smoke=true}
@@ -448,7 +448,7 @@ local function respawn_vaults(surface, fake_surface, where, radius)
 	--if surface then
 	--	--surface.regenerate_decorative(const.VAULT_NAME, chunks) -- vaults are not decorations (at least my version?)
 	--	surface.regenerate_entity(const.VAULT_NAME, chunks)
-	--	-- regenerate_entity does not return sucess or number of entities actually added!
+	--	-- regenerate_entity does not return success or number of entities actually added!
 	--end
 	--
 	--return "success"
@@ -457,7 +457,7 @@ end
 -- everything needed when the mod is added to a running game, updated, or the inf scrap setting changed
 -- slow (fake fulgora for every generated chunk), freezes the game
 ---@param surface LuaSurface
-function original_mapgen.convert_ore_and_restore_scrap_near_vaults(surface)
+function original_mapgen.convert_ore_and_restore_vaults(surface)
 	-- before the fake surface gets created, it copies the settings
 	original_mapgen.update_autoplace_settings(surface)
 
@@ -517,7 +517,7 @@ local function try_place_missing_vault_ruin2(surface, area, ore_tiles)
 	local found_prob
 	
 	for _,ore_tile in pairs(ore_tiles) do
-		-- orignal probability_expression = "(min(fulgora_spots, (1 - fulgora_starting_vault_cone) / 2) < 0.015) * min(fulgora_vaults_and_starting_vault, 1 - fulgora_starting_mask)"
+		-- original probability_expression = "(min(fulgora_spots, (1 - fulgora_starting_vault_cone) / 2) < 0.015) * min(fulgora_vaults_and_starting_vault, 1 - fulgora_starting_mask)"
 		-- don't bother trying to evaluate starting area
 		tile_pos[1] = ore_tile.position
 		local props = surface.calculate_tile_properties(prop_names, tile_pos)

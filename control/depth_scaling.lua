@@ -7,9 +7,8 @@ local depth_scaling = {}
 -- progression of wave size/freq/bot quality and quality of mined scrap scales with "depth"
 -- depth goes from 0-1, so %, but is displayed as 0-100m (meters)
 --  depth is linear to scrap depletion
---  and maxes out at the minimum yield is for infinite ores (20%, but infinite is weird), and also 20% for finite ore
+--  and maxes out at the minimum yield for infinite ores (20%, but infinite is weird), and also 20% for finite ore
 -- MAX_SCRAP_QUALITY setting is 1-5, translated to 0-4, being X tiers upgrade, 0=100% common, 4=100% legendary
---  TODO: decide and describe exact way distribution of scrap is determined in practice 
 -- drill quality modifier:
 --  0% = 100% common
 --  100% = 100% upgraded to uncommon, then 10% upgraded to rare, 10% of that upgraded to epic etc.
@@ -42,10 +41,10 @@ local depth_scaling = {}
 -- quality scrap is capped to quality tech unlocks by the engine
 -- bots are capped by us via dead_bots.downgrade_locked_qualities()
 -- TODO: quality level unlocks should maybe be reflected in the gui and also cap scrap_tier() etc., so drills are visibly capped
--- if we cap at scrap_tier() the distance falloff would punish more than if we dont or just cap each drill's, but capping each drill changes the distribution
+-- if we cap at scrap_tier() the distance falloff would punish more than if we don't or just cap each drill's, but capping each drill changes the distribution
 
--- Assemblers track the minimum quality bonus during each crafting cycle (normal and prod bard) to avoid cheesing by inserting just before finishing
--- I've tested and mining drills _do no_, this means me swapping local_effect.quality every 10s with a randomly distributed number
+-- Assemblers track the minimum quality bonus during each crafting cycle (normal and prod bar) to avoid cheesing by inserting just before finishing
+-- I've tested and mining drills _do not_, this means me swapping local_effect.quality every 10s with a randomly distributed number
 --  does not bias numbers downwards like I would have expected, however even if it did, at 1-10 scrap/s, every 10s would be a tiny difference
 
 -- drill has max quality boost = 1000 (100000%), ie. 100% legendary from regular scrap
@@ -133,7 +132,6 @@ local function quality_level_to_drill_effect(scrap_tier)
 	return math.min(lo * (1 + 9 * chance), MAX_DRILL_QUALITY_BOOST)
 end
 
--- bots spawn as quality no matter what quality is researched TODO: check if this can be made to work
 ---@param bot_tier number 0-(MAX_BOT_QUALITY-1)
 ---@return number quality 1-5
 function depth_scaling.roll_bot_quality_from_tier(bot_tier)
@@ -155,7 +153,7 @@ function depth_scaling.roll_bot_quality_from_tier(bot_tier)
 	--else                      up = 5 end
 	--return math.min(tier + up, const.MAX_QUALITY_ID)
 	
-	-- TODO: handle modded quality chances (the 10% can be an arbitary number
+	-- TODO: handle modded quality chances (the 10% can be an arbitrary number)
 	-- could store in array next to QUALITY_IDS (quality prototype next_probability/chain_probability)
 	local rnd = math.random()
 	-- decrease chance each iteration, don't test when we reach max
@@ -190,8 +188,8 @@ local function update_drill_local_quality_effect(drill, nearby_vaults)
 		end
 	end
 	
-	-- TODO: position-hash based multiplier to avoid guaranteed quality, instead make it a distribution
-	-- TODO: add tick based seed to hash to also vary over time, to avoid cheesing?
+	-- position-hash based multiplier to avoid guaranteed quality, instead make it a distribution
+	-- add tick based seed to hash to also vary over time, to avoid cheesing?
 	-- actually... time+position just means unique random number per drill, just run a rand then...
 	local effective_tier = max_tier
 	--effective_tier = effective_tier - QSCRAP_TIER_SPREAD * math.random()
@@ -226,8 +224,9 @@ function depth_scaling.update_quality_for_vault_drills(vault)
 end
 
 ---@param drill LuaEntity
-function depth_scaling.update_quality_for_single_drill(drill)
-	update_drill_local_quality_effect(drill, find_nearby_vaults(drill.surface, drill.position))
+---@param nearby_vaults Vault[]
+function depth_scaling.update_quality_for_single_drill(drill, nearby_vaults)
+	update_drill_local_quality_effect(drill, nearby_vaults)
 end
 
 -- settings changed (progression curve, max quality), depth itself does not change, so no scans
