@@ -616,7 +616,7 @@ function gui.update_info_gui_fast(player)
 	local pinned, pinned_vault = get_window(player.index, "pinned")
 	if pinned and pinned_vault then
 		local e = pinned_vault.entity
-		if e.surface.index ~= player.surface.index or player.render_mode ~= defines.render_mode.game
+		if e.surface.index ~= player.surface.index or player.render_mode == defines.render_mode.chart
 			or not is_on_screen(player, e.position, PINNED_CLOSE_MARGIN) then
 			close_window(player.index, "pinned")
 		else

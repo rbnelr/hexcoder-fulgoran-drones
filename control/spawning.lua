@@ -69,21 +69,35 @@ function spawning.estimate_bot_counts(wave_size, depth)
 	return counts, threat
 end
 
+---@param std_dev number
+---@return number
+local function pseudo_random_normal_dist(std_dev) -- easy way of getting almost perfect normal distribution
+	local r1 = math.random()
+	local r2 = math.random()
+	local r3 = math.random()
+	return (r1 + r2 + r3 - 1.5) * 2*std_dev
+end
+
 ---@param vault Vault
 ---@param wave WaveInfo
 ---@param bot_type string
 ---@param quality_tier number 0-(MAX_BOT_QUALITY-1)
 ---@param count integer
 ---@param delay number
----@param duration number
-local function queue_spawn_drones(vault, wave, bot_type, quality_tier, count, delay, duration)
+---@param bursts number[]
+local function queue_spawn_drones(vault, wave, bot_type, quality_tier, count, delay, bursts)
+	local burst_count = #bursts
 	for i = 1,count do
 		local quality_level = depth_scaling.roll_bot_quality_from_tier(quality_tier)
 		local quality_name = const.QUALITY_IDS[quality_level]
 		
+		local burst_time = bursts[math.random(1, burst_count)]
+		local time = burst_time + pseudo_random_normal_dist(1)
+		time = math.abs(time) -- flip any numbers that may be negative
+		
 		---@type Emerging
 		local emerging = {
-			tick = game.tick + math.floor((delay + math.random() * duration) * 60), -- uniform random in duration
+			tick = game.tick + (delay + time) * 60,
 			--id = id,
 			name = bot_type,
 			quality = quality_name,
@@ -118,11 +132,21 @@ function spawning.spawn_wave_bots(vault, size, freq, bot_quality_tier, depth)
 	
 	-- TODO: need to depend on bot counts as well in some way, or else higher depth has higher bot rate but same time (maybe that's fine?)
 	local dur_exp = common.SPAWN_DURATION_EXP
-	local dur1 = common.rand_variation(size, size*dur_var) ^ dur_exp
-	local dur2 = common.rand_variation(size, size*dur_var) ^ dur_exp
-	local dur3 = common.rand_variation(size, size*dur_var) ^ dur_exp
+	local dur = common.rand_variation(size, size*dur_var) ^ dur_exp
 
 	local delay = 2
+	
+	local total = n1 + n2 + n3
+	local base_count = 100
+	local base_burst_size = 8
+	local burst_bias_exp = 1.5
+	local burst_size = ((total / base_count) ^ 0.7) * base_burst_size
+	local burst_count = math.max(math.floor(total / burst_size + math.random()), 1)
+	
+	local bursts = {}
+	for i=1,burst_count do
+		bursts[i] = delay + 15*dur * math.random()^burst_bias_exp -- bias towards start
+	end
 
 	---@type WaveInfo
 	local wave = {
@@ -136,13 +160,9 @@ function spawning.spawn_wave_bots(vault, size, freq, bot_quality_tier, depth)
 		bot_qualities = {},
 	}
 	
-	-- distractors spawn first, other types delayed
-	-- TODO: more dynamic spawn timing, instead of uniform, clustered (bursts), and maybe trailing off at end
-	-- TODO: 15, 9, 10 seconds made sense at the start, but with large sizes there's probably too much of a stretch in time with just defenders spawning
-	-- address this in spawn timing rewrite
-	queue_spawn_drones(vault, wave, "fulgoran-defender", bot_quality_tier, n1, delay+1.5, 15*dur1)
-	queue_spawn_drones(vault, wave, "fulgoran-distractor", bot_quality_tier, n2, delay+0, 9*dur2)
-	queue_spawn_drones(vault, wave, "fulgoran-destroyer", bot_quality_tier, n3, delay+3.5, 10*dur3)
+	queue_spawn_drones(vault, wave, "fulgoran-defender", bot_quality_tier, n1, 1.0, bursts)
+	queue_spawn_drones(vault, wave, "fulgoran-distractor", bot_quality_tier, n2, 0, bursts)
+	queue_spawn_drones(vault, wave, "fulgoran-destroyer", bot_quality_tier, n3, 1.5, bursts)
 	
 	table.sort(vault.emerging_queued, function(a, b) return a.tick > b.tick end) -- sort latest to earliest so update_emerging can pop items off the end
 	

@@ -119,14 +119,14 @@ if const.DRONES_TRY_TO_RETURN then
 end
 
 const.EMERGE_TOP_SPEEDS = {
-	["fulgoran-defender"] = 5,
-	["fulgoran-distractor"] = 2.5,
-	["fulgoran-destroyer"] = 3.0,
+	["fulgoran-defender"] = 4,
+	["fulgoran-distractor"] = 3,
+	["fulgoran-destroyer"] = 3.6,
 }
 const.DESCEND_TOP_SPEEDS = {
-	["fulgoran-defender"] = 4.5*1.5,
-	["fulgoran-distractor"] = 2.5*1.5,
-	["fulgoran-destroyer"] = 3.0*1.5,
+	["fulgoran-defender"] = 4*1.5,
+	["fulgoran-distractor"] = 3*1.5,
+	["fulgoran-destroyer"] = 3.6*1.5,
 }
 
 const.DRONE_TINT = {

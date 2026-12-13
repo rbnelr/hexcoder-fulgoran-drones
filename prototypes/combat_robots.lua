@@ -5,6 +5,7 @@ local meld_helper = require("lib.meld_helper")
 local combat_robots = {}
 
 --#region Lights and particles
+
 -- Lights go on vanilla player bots too since they are cool
 local function cone_light(scale, rotation, intensity, color)
 	local dist = 7 * scale
@@ -562,7 +563,7 @@ local function balance_hostile_bots()
 		attack_parameters = {
 			cooldown = 25, -- was 20
 			cooldown_deviation = 0.1,
-			range = 15, -- was 15, gun turret is 18
+			range = 14, -- was 15, gun turret is 18
 			ammo_type = {
 				action = {
 					action_delivery = {
@@ -607,7 +608,7 @@ local function balance_hostile_bots()
 			cooldown = 60, -- was 40
 			cooldown_deviation = 0.4,
 			damage_modifier = 0.3, -- was 0.5
-			range = 17, -- was 15
+			range = 12, -- was 15
 			ammo_type = {
 				action = {
 					action_delivery = {
@@ -645,7 +646,7 @@ local function balance_hostile_bots()
 		attack_parameters = {
 			cooldown = 25, -- was 20
 			cooldown_deviation = 0.3, -- was 0.2
-			range = 15, -- was 20
+			range = 10, -- was 20
 			damage_modifier = 2, -- was 2
 			ammo_type = {
 				action = {
