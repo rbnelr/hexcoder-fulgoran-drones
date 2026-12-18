@@ -557,7 +557,7 @@ local function balance_hostile_bots()
 			{ type = "physical", percent =  90, decrease = 4 }, -- was 0     eff HP >5500, gun turrets meant to be ineffective
 			{ type = "laser",    percent =  0 }, -- was 0 
 			{ type = "electric", percent = -50 }, -- was 0 
-			{ type = "explosion", percent = 80  }, -- was 0 -- rockets should "miss" small fast drones
+			{ type = "explosion", percent = 80 }, -- was 0 -- rockets should "miss" small fast drones
 		},
 		
 		attack_parameters = {
@@ -598,8 +598,8 @@ local function balance_hostile_bots()
 		resistances = meld.overwrite{
 			{ type = "acid",      percent =  80 }, -- was 80
 			{ type = "fire",      percent =  95 }, -- was 95
-			{ type = "physical",  percent =  25, decrease = 4 }, -- was 0, balance for strong gun turrets (still meant to be effective)
-			{ type = "laser",     percent =  80, decrease = 4 }, -- was 0     eff HP >10000
+			{ type = "physical",  percent =  30 }, -- was 0, balance for strong gun turrets (still meant to be effective)
+			{ type = "laser",     percent =  70, decrease = 4 }, -- was 0     eff HP >10000
 			{ type = "electric",  percent = -10 }, -- was 0
 			{ type = "explosion", percent =  0, decrease = 100 }, -- was 0
 		},
@@ -636,11 +636,10 @@ local function balance_hostile_bots()
 		resistances = meld.overwrite{
 			{ type = "acid",      percent =  80 }, -- was 80
 			{ type = "fire",      percent =  95 }, -- was 95
-			--{ type = "physical",  percent =  50, decrease = 5 }, -- was 0, 
-			{ type = "physical",  percent =  70 }, -- was 0, balance for strong gun turrets (still meant to be effective)
-			{ type = "laser",     percent =  80, decrease = 10 }, -- was 0  eff HP >9000
-			{ type = "electric",  percent =  80, decrease = 10 }, -- was 0
-			{ type = "explosion", percent =  25, decrease = 100 }, -- was 0
+			{ type = "physical",  percent =  60 }, -- was 0, balance for strong gun turrets (still meant to be effective)
+			{ type = "laser",     percent =  70, decrease = 10 }, -- was 0  eff HP >9000
+			{ type = "electric",  percent =  70, decrease = 10 }, -- was 0
+			{ type = "explosion", percent =  20, decrease = 100 }, -- was 0
 		},
 		
 		attack_parameters = {
