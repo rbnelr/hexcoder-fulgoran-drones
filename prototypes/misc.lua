@@ -1,4 +1,5 @@
 local const = require("const")
+local meld = require("__core__.lualib.meld")
 local myutil = require("lib.myutil")
 
 local misc = {}
@@ -10,6 +11,36 @@ function misc.data()
 		-- left click on a vault pins its gui (control/gui.lua on_pin_input), linked controls don't show in the controls settings
 		{type="custom-input", name=const.MOD_NAME.."-pin-vault", key_sequence="", linked_game_control="open-gui", consuming="none"},
 	}
+
+	-- hidden constant combinator wired to roboports and radars, outputs the wave signal (wave circuit signal setting)
+	local cc = meld(table.deepcopy(data.raw["constant-combinator"]["constant-combinator"]), {
+		name = const.WAVE_SIGNAL_CC,
+		flags = meld.overwrite{"not-on-map", "not-rotatable", "not-flammable", "not-repairable",
+			"not-deconstructable", "not-blueprintable", "no-copy-paste", "not-upgradable",
+			"not-in-kill-statistics", "not-in-made-in", "hide-alt-info",
+			"no-automated-item-removal", "no-automated-item-insertion"},
+		hidden = true,
+		minable = meld.delete(),
+		corpse = meld.delete(),
+		dying_explosion = meld.delete(),
+		damaged_trigger_effect = meld.delete(),
+		fast_replaceable_group = meld.delete(),
+		next_upgrade = meld.delete(),
+		open_sound = meld.delete(),
+		close_sound = meld.delete(),
+		impact_category = meld.delete(),
+		working_sound = meld.delete(),
+		sprites = meld.delete(),
+		activity_led_sprites = meld.delete(),
+		activity_led_light = meld.delete(),
+		water_reflection = meld.delete(),
+		collision_box = meld.delete(),
+		collision_mask = meld.overwrite{layers = {}},
+		selection_box = meld.overwrite{{0,0}, {0,0}},
+		selectable_in_game = false,
+		draw_circuit_wires = false,
+	})
+	data:extend{cc}
 end
 
 function misc.data_updates()

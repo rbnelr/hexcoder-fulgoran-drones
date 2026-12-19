@@ -103,7 +103,7 @@ function get_or_init_vault(entity, source_event)
 	-- vault (simple-entity) can't actually have a force?
 	--entity.force = const.DRONE_FORCE
 	-- enemy structures cannot be mined, but decoratives like ruins can be destroyed by damage
-	entity.destructible = false -- can't damage
+	entity.destructible = false -- can't damage (but could still be mined if the prototype didn't prevent it)
 	
 	-- snap to grid (but manually because engine assumes everything is odd number of tiles????)
 	-- so we can comfortably build around it and are guaranteed to get full coverage with big mining drills
@@ -134,7 +134,14 @@ function get_or_init_vault(entity, source_event)
 	return vault
 end
 
--- currently only gets called by on_object_destroyed
+-- since on_destroyed is not called on uninstall, add a function to handle this
+---@param entity LuaEntity
+function Vault.reset_for_uninstall(entity)
+	-- reset previously forgot to do this
+	entity.destructible = true
+end
+
+-- currently only gets called by on_object_destroyed, never in regular gameplay or even on uninstall
 -- so either from editor or script vault entity destroy, or if surface is destroyed
 -- we don't need to bother to end_wave or destroy bots as long as either are safe
 function Vault:on_destroyed()
@@ -484,10 +491,12 @@ end
 -- invalidate for all vaults this target is registered for
 ---@param id unit_number
 function Vault.invalidate_target_lists(id)
-	local vaults = storage.target_vaults[id]
-	if vaults ~= nil then
-		for _,vault in pairs(vaults) do
-			vault.target_list = nil
+	if storage.target_vaults then -- handle reset
+		local vaults = storage.target_vaults[id]
+		if vaults ~= nil then
+			for _,vault in pairs(vaults) do
+				vault.target_list = nil
+			end
 		end
 	end
 end

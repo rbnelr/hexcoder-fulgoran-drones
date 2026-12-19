@@ -12,6 +12,11 @@ const.DEBUG = settings.startup[const.MOD_NAME.."-debug"].value --[[@as boolean]]
 const.PROFILE = false -- time every mod function and event handler, /vaults-profile writes the report (control/profiling.lua)
 const.VAULT_DEFENSE_RADIUS = settings.startup[const.MOD_NAME.."-vault-defense-radius"].value --[[@as number]]
 const.INF_SCRAP_ENABLED = settings.startup[const.MOD_NAME.."-inf-scrap"].value --[[@as boolean]]
+-- infinite_depletion_amount of infinite-scrap: each depletion removes this much amount, so depth is reached this many times faster
+-- example: 20M vault patch, minimum is 20% of initial, so 16M drainable
+-- 24 big drills: 2.5 speed / 0.5s scrap mining time = 5 ops/s each = 120 ops/s, * 50% drain = 60 depletion/s = 3600/m = 216k/h
+-- 16M / 200k/h = ~80h to minimum
+const.INF_DEPLETION_RATE = settings.startup[const.MOD_NAME.."-inf-depletion-rate"].value --[[@as integer]]
 const.HARVESTABLE_BOTS = settings.startup[const.MOD_NAME.."-dead-bot-resource"].value --[[@as boolean]]
 --const.BUFFED_DRONES = settings.startup[const.MOD_NAME.."-buff-drones"].value --[[@as boolean]]
 const.NERF_TURRETS = settings.startup[const.MOD_NAME.."-nerf-turret-turn"].value --[[@as boolean]]
@@ -25,12 +30,6 @@ const.ALLOW_DRILLS_WITHOUT_ORE = settings.startup[const.MOD_NAME.."-drills-witho
 const.EXPIRED_DRONES_HARVESTABLE = false
 -- drones fly back into the vault shaft before their time_to_live runs out, so they don't expire
 const.DRONES_TRY_TO_RETURN = true
-
--- infinite_depletion_amount of infinite-scrap: each depletion removes this much amount, so depth is reached this many times faster
--- example: 20M vault patch, minimum is 20% of initial, so 16M drainable
--- 24 big drills: 2.5 speed / 0.5s scrap mining time = 5 ops/s each = 120 ops/s, * 50% drain = 60 depletion/s = 3600/m = 216k/h
--- 16M / 200k/h = ~80h to minimum
-const.INF_DEPLETION_RATE = 2
 
 ---- Bot Movement
 const.RETURN_TIME = 8*60
@@ -60,6 +59,7 @@ const.ACTIVE_SCRAP = const.INF_SCRAP_ENABLED and "infinite-scrap" or "scrap"
 
 const.VAULT_NAME = "fulgoran-ruin-vault"
 const.WAYPOINT = const.MOD_NAME.."-waypoint"
+const.WAVE_SIGNAL_CC = const.MOD_NAME.."-wave-signal-cc"
 
 --const.DRONES = {
 --	"fulgoran-defender",

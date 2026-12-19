@@ -27,6 +27,7 @@ function common.update_runtime_settings(event)
 		common.WAVE_SIZE_MULT    = g[const.MOD_NAME.."-wave-size"].value --[[@as double]]
 		common.WAVE_MAX_TIME     = g[const.MOD_NAME.."-wave-max-time"].value --[[@as double]]
 		common.DECAY_HARVESTABLE_BOTS = g[const.MOD_NAME.."-decay-dead-bot-resource"].value --[[@as boolean]]
+		--common.WAVE_CIRCUIT_SIGNAL = g[const.MOD_NAME.."-wave-circuit-signal"].value --[[@as boolean]]
 	end
 end
 -- get each load, then update in on_runtime_mod_setting_changed

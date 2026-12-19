@@ -132,9 +132,18 @@ local function reset(convert_scrap, reason, keep_force)
 	if const.DEBUG then
 		log(dbg_print("Doing mod reset"..(reason and (": "..reason) or "")))
 	end
+
+	-- do at beginning since reset need to work for migrate too, so may have unexpected storage state
+	-- empty storage may be safer, eg in restore_building
+	storage = {}
 	
 	local surface = game.get_surface("fulgora")
 	if surface then
+		-- reset vault (currently just reset them to be destructible)
+		for _,e in pairs(surface.find_entities_filtered{name=const.VAULT_NAME}) do
+			Vault.reset_for_uninstall(e)
+		end
+		
 		-- delete neutral entities
 		for _,e in pairs(surface.find_entities_filtered{name=const.WAYPOINT}) do
 			e.destroy()
@@ -190,8 +199,9 @@ local function reset(convert_scrap, reason, keep_force)
 	
 	original_mapgen.delete_all_fake_surfaces()
 
-	--
-	storage = {}
+	-- TODO: do at beginning since reset need to work for migrate too, so may have unexpected storage state
+	-- empty storage may be safer
+	--storage = {}
 end
 
 -- simply reset+init, no real migrations yet

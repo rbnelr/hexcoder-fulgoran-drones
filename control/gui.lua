@@ -312,7 +312,11 @@ local function get_window_defs()
 	local function title() return GUI{type="label", caption=L("title"), style={base="frame_title", top_margin=-3, bottom_margin=3}} end
 	window_defs = {
 		hover = GUI{type="frame", name=WINDOW_NAME, direction="vertical"}:add{
-			GUI{type="flow", style={horizontal_spacing=8}}:add{ title() },
+			GUI{type="flow", style={horizontal_spacing=8, vertical_align="center"}}:add{
+				title(),
+				GUI{type="empty-widget", style={horizontally_stretchable=true}},
+				GUI{type="label", caption=L("pin-hint"), style="grey_label"},
+			},
 		}:add(body),
 		pinned = GUI{type="frame", name=PINNED_NAME, direction="vertical"}:add{
 			GUI{type="flow", style={horizontal_spacing=8}}:add{

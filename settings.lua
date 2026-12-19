@@ -12,7 +12,7 @@ data:extend({
 		type = "double-setting",
 		name = MOD_NAME.."-vault-defense-radius",
 		order = "b",
-		setting_type = "startup", -- was runtime-global, changing it needs the ore trackers rebuilt, which the reset on startup setting changes does
+		setting_type = "startup",
 		default_value = 55,
 	},
 	{
@@ -21,6 +21,15 @@ data:extend({
 		order = "b2",
 		setting_type = "startup",
 		default_value = true,
+	},
+	{
+		type = "int-setting",
+		name = MOD_NAME.."-inf-depletion-rate",
+		order = "b21",
+		setting_type = "startup",
+		default_value = 2,
+		minimum_value = 1,
+		maximum_value = 50,
 	},
 	{
 		type = "bool-setting",
@@ -90,8 +99,14 @@ data:extend({
 		setting_type = "runtime-global",
 		default_value = true,
 	},
+	--{
+	--	type = "bool-setting",
+	--	name = MOD_NAME.."-wave-circuit-signal",
+	--	order = "d6",
+	--	setting_type = "runtime-global",
+	--	default_value = true,
+	--},
 	{
-		-- misc: lets drills be pre-built where drone wrecks will land (turns require_resources_to_place off for all solid drills, prototypes/misc.lua)
 		type = "bool-setting",
 		name = MOD_NAME.."-drills-without-ore",
 		order = "e0",
@@ -106,7 +121,6 @@ data:extend({
 		default_value = false,
 	},
 	{
-		-- runtime so uninstalling needs no restart, ticking it runs reset() and unregisters all handlers (control/events.lua)
 		type = "bool-setting",
 		name = MOD_NAME.."-uninstall",
 		order = "z",
